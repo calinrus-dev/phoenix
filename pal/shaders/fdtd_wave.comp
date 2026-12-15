@@ -1,0 +1,109 @@
+#version 450
+/* Phoenix Clean-Room 2D/3D Acoustic FDTD Wave Equation Compute Shader (MIT OR Apache-2.0).
+ * Solves discrete pressure wave equation with PML sponge + per-voxel Neumann wall absorption.
+ * Works seamlessly for both 2D (nz == 1) and 3D (nz > 1) voxel rooms on any Vulkan 1.1+ GPU.
+ */
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) buffer FieldsBuf {
+    float fields[]; /* 3 * (nx * ny * nz) ping-ponged via push constants */
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer SigmaBuf {
+    float sigma[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer SolidBuf {
+    uint solid_mat[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer AbsorbBuf {
+    float mat_absorb[];
+};
+
+layout(std430, set = 0, binding = 4) writeonly buffer IrOutBuf {
+    float ir_out[];
+};
+
+layout(push_constant) uniform PushConsts {
+    uint  nx;
+    uint  ny;
+    uint  nz;
+    uint  step_idx;
+    uint  prev_base;
+    uint  curr_base;
+    uint  next_base;
+    uint  src_idx;
+    uint  dst_idx;
+    float lambda_sq;
+    float src_val;
+    uint  pad0;
+} pc;
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    uint z = gl_GlobalInvocationID.z;
+    if (x >= pc.nx || y >= pc.ny || z >= pc.nz) {
+        return;
+    }
+
+    uint slice = pc.nx * pc.ny;
+    uint c = z * slice + y * pc.nx + x;
+    bool is_3d = pc.nz > 1u;
+
+    /* Outer 1-cell border stays clamped to zero inside PML perimeter */
+    bool on_border = (x == 0u || x + 1u == pc.nx || y == 0u || y + 1u == pc.ny) ||
+                     (is_3d && (z == 0u || z + 1u == pc.nz));
+    if (on_border || solid_mat[c] != 0u) {
+        fields[pc.next_base + c] = 0.0;
+        if (c == pc.dst_idx) {
+            ir_out[pc.step_idx] = 0.0;
+        }
+        return;
+    }
+
+    float p_c = fields[pc.curr_base + c];
+    float p_p = fields[pc.prev_base + c];
+    float lap = 0.0;
+    float damp = sigma[c];
+    float face_w = is_3d ? (1.0 / 6.0) : 0.25;
+
+    uint n_xm = c - 1u;
+    uint n_xp = c + 1u;
+    uint n_ym = c - pc.nx;
+    uint n_yp = c + pc.nx;
+
+    uint m0 = solid_mat[n_xm];
+    if (m0 == 0u) lap += fields[pc.curr_base + n_xm] - p_c; else damp += mat_absorb[m0 & 15u] * face_w;
+    uint m1 = solid_mat[n_xp];
+    if (m1 == 0u) lap += fields[pc.curr_base + n_xp] - p_c; else damp += mat_absorb[m1 & 15u] * face_w;
+    uint m2 = solid_mat[n_ym];
+    if (m2 == 0u) lap += fields[pc.curr_base + n_ym] - p_c; else damp += mat_absorb[m2 & 15u] * face_w;
+    uint m3 = solid_mat[n_yp];
+    if (m3 == 0u) lap += fields[pc.curr_base + n_yp] - p_c; else damp += mat_absorb[m3 & 15u] * face_w;
+
+    if (is_3d) {
+        uint n_zm = c - slice;
+        uint n_zp = c + slice;
+        uint m4 = solid_mat[n_zm];
+        if (m4 == 0u) lap += fields[pc.curr_base + n_zm] - p_c; else damp += mat_absorb[m4 & 15u] * face_w;
+        uint m5 = solid_mat[n_zp];
+        if (m5 == 0u) lap += fields[pc.curr_base + n_zp] - p_c; else damp += mat_absorb[m5 & 15u] * face_w;
+    }
+
+    float p_new = (2.0 * p_c - (1.0 - damp) * p_p + pc.lambda_sq * lap) / (1.0 + damp);
+    if (c == pc.src_idx) {
+        p_new += pc.src_val;
+    }
+    /* NaN/Inf/subnormal safety guard */
+    if (isnan(p_new) || isinf(p_new) || abs(p_new) < 1e-25) {
+        p_new = 0.0;
+    }
+
+    fields[pc.next_base + c] = p_new;
+    if (c == pc.dst_idx) {
+        ir_out[pc.step_idx] = p_new;
+    }
+}

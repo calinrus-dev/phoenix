@@ -1,9 +1,16 @@
-"""Freestanding Zero-Heap Phoenix Audio DSP, DAW & RT Engine (`phx_audio` — zero PAL, zero CRT, zero OS I/O).
+"""Freestanding Zero-Heap Phoenix Audio DSP, DAW, Wave Physics & 3D Acoustics (`phx_audio`).
 
 Compiles standalone with `mojo precompile --Werror` and imports cleanly into freestanding game
 engines, audio DAWs, and RT callbacks without linking `libphoenix_pal.a`, CUDA, or OS allocators.
 """
 
+from .ambisonics import (
+    AMBI_CH,
+    AcousticEnvProbe,
+    FoaBinauralDecoder,
+    FoaBus,
+    SpatialAcousticProcessor,
+)
 from .arena import (
     AUDIO_ALIGN,
     AUDIO_SIMD_W,
@@ -57,6 +64,14 @@ from .engine import (
     MAX_REGISTERED_STREAMS,
     MixerBus,
 )
+from .fdtd import (
+    FDTD_CFL_2D_MAX,
+    FDTD_CFL_3D_MAX,
+    FDTD_SPEED_OF_SOUND,
+    Fdtd2DSolver,
+    fdtd_cfl_number,
+    fdtd_min_stable_dx,
+)
 from .fft import Radix2Fft
 from .graph import (
     AudioGraph,
@@ -78,6 +93,15 @@ from .limiter import (
     TP_PHASE_TAPS,
     TruePeakLimiter,
     measure_true_peak_dbtp,
+)
+from .physics_synth import (
+    MAT_GLASS,
+    MAT_METAL,
+    MAT_STONE,
+    MAT_WOOD,
+    ModalSynthSimd,
+    WaveguideString,
+    WaveguideTube,
 )
 from .resampler import (
     PolyphaseResampler,

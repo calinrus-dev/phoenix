@@ -7,6 +7,7 @@ from std.sys import size_of
 from std.testing import assert_almost_equal, assert_equal, assert_true
 from std.utils import StaticTuple
 from phx_audio import (
+    AcousticEnvProbe,
     AdaaSaturator,
     AudioArena,
     AudioBlock,
@@ -31,9 +32,18 @@ from phx_audio import (
     EDGE_AUDIO,
     EDGE_SIDECHAIN,
     EventBlockBuffer,
+    FDTD_CFL_2D_MAX,
     FdnReverb,
+    Fdtd2DSolver,
+    FoaBinauralDecoder,
+    FoaBus,
     FractionalStereoDelay,
     FusedAudioPlan,
+    MAT_GLASS,
+    MAT_METAL,
+    MAT_STONE,
+    MAT_WOOD,
+    ModalSynthSimd,
     MusicalClock,
     NODE_DYNAMICS,
     NODE_GAIN,
@@ -48,6 +58,7 @@ from phx_audio import (
     Radix2Fft,
     SVF_HP,
     SVF_LP,
+    SpatialAcousticProcessor,
     StereoChorusFlanger,
     TruePeakLimiter,
     VcaDynamics,
@@ -55,9 +66,13 @@ from phx_audio import (
     WAVE_SQUARE,
     WAVE_TRIANGLE,
     WAVE_WAVETABLE,
+    WaveguideString,
+    WaveguideTube,
     decode_wav_memory_to_f32,
     encode_wav_f32_to_memory,
     execute_fused_audio_f32,
+    fdtd_cfl_number,
+    fdtd_min_stable_dx,
     measure_true_peak_dbtp,
     parse_wav_memory,
     wav_encoded_size,
@@ -447,11 +462,167 @@ def test_phase_b_studio_dsp_synth_reverb_and_10k_fuzz() raises:
     keep(rbuf)
 
 
+def test_phase_c_physics_ambisonics_and_fdtd() raises:
+    assert_equal(size_of[AcousticEnvProbe](), 64)
+    var sr = 48000
+    var mem = List[UInt8](length=2 * 1024 * 1024, fill=0)
+    var arena = AudioArena(Int(mem.unsafe_ptr()), len(mem))
+
+    # 1. Digital Waveguides (Plucked + Bowed String & Resonant Tube)
+    var wgs = WaveguideString()
+    assert_equal(wgs.init_in_arena(arena, sr, 40.0), PHX_AUD_OK)
+    wgs.pluck(220.0, 0.9, 0.25, 0.65, 0.996, 0.2)
+    var mono = List[Float32](length=2048, fill=Float32(0.0))
+    wgs.process_mono(Int(mono.unsafe_ptr()), 1024, 0.0, 0.0)
+    var str_e: Float64 = 0.0
+    for i in range(1024):
+        assert_true(_is_finite_f32(mono[i]))
+        str_e += Float64(mono[i] * mono[i])
+    assert_true(str_e > 1e-3)
+    # Stick-slip bowed continuation
+    wgs.process_mono(Int(mono.unsafe_ptr()), 512, 0.35, 0.5)
+    for i in range(512):
+        assert_true(_is_finite_f32(mono[i]))
+
+    var tube = WaveguideTube()
+    assert_equal(tube.init_in_arena(arena, sr, 50.0), PHX_AUD_OK)
+    tube.set_pitch_hz(330.0)
+    tube.process_mono(Int(mono.unsafe_ptr()), 1024, 0.65)
+    var tube_e: Float64 = 0.0
+    for i in range(1024):
+        assert_true(_is_finite_f32(mono[i]))
+        tube_e += Float64(mono[i] * mono[i])
+    assert_true(tube_e > 1e-5)
+
+    # 2. SIMD Modal Synthesis (32 modes: Metal rings longer than Stone!)
+    var m_metal = ModalSynthSimd()
+    assert_equal(m_metal.init_in_arena(arena, sr, 32, MAT_METAL), PHX_AUD_OK)
+    m_metal.strike(0.95, 0.31, 1.0)
+    var buf_m = List[Float32](length=12000, fill=Float32(0.0))
+    m_metal.process_mono(Int(buf_m.unsafe_ptr()), 12000)
+
+    var m_stone = ModalSynthSimd()
+    assert_equal(m_stone.init_in_arena(arena, sr, 32, MAT_STONE), PHX_AUD_OK)
+    m_stone.strike(0.95, 0.31, 1.0)
+    var buf_s = List[Float32](length=12000, fill=Float32(0.0))
+    m_stone.process_mono(Int(buf_s.unsafe_ptr()), 12000)
+
+    var late_metal: Float64 = 0.0
+    var late_stone: Float64 = 0.0
+    for i in range(6000, 12000):
+        late_metal += Float64(buf_m[i] * buf_m[i])
+        late_stone += Float64(buf_s[i] * buf_s[i])
+    assert_true(late_metal > late_stone * 5.0)
+
+    # 3. FOA Ambisonics (4ch ACN/SN3D): strict energy conservation under 3D rotation + Binaural HRTF
+    var foa = FoaBus()
+    assert_equal(foa.init_in_arena(arena, 256), PHX_AUD_OK)
+    for i in range(256):
+        mono[i] = Float32(0.8 * sin(TWO_PI * 1000.0 * Float64(i) / Float64(sr)))
+    foa.clear(256)
+    foa.encode_source_add(Int(mono.unsafe_ptr()), 256, 0.6, 0.8, 0.0, 1.0)  # front-left source
+    var e_before = foa.total_energy(256)
+    foa.rotate_listener(0.73, -0.31, 0.44, 256)
+    var e_after = foa.total_energy(256)
+    assert_almost_equal(e_after, e_before, atol=1e-4)
+
+    # Binaural HRTF directionality: hard-left (+Y) source MUST be louder in left ear than right ear!
+    var binaural = FoaBinauralDecoder()
+    assert_equal(binaural.init_in_arena(arena, sr), PHX_AUD_OK)
+    foa.clear(256)
+    foa.encode_source_add(Int(mono.unsafe_ptr()), 256, 0.0, 1.0, 0.0, 1.0)
+    var out_l = List[Float32](length=256, fill=Float32(0.0))
+    var out_r = List[Float32](length=256, fill=Float32(0.0))
+    binaural.decode_binaural(foa, Int(out_l.unsafe_ptr()), Int(out_r.unsafe_ptr()), 256)
+    var el: Float64 = 0.0
+    var er: Float64 = 0.0
+    for i in range(64, 256):
+        el += Float64(out_l[i] * out_l[i])
+        er += Float64(out_r[i] * out_r[i])
+    assert_true(el > er * 2.0)
+
+    # 4. SpatialAcousticProcessor coupled to 64B POD AcousticEnvProbe
+    var spatial = SpatialAcousticProcessor()
+    assert_equal(spatial.init_in_arena(arena, sr, 128), PHX_AUD_OK)
+    var probe = AcousticEnvProbe.default_room()
+    for _ in range(10):
+        assert_equal(
+            spatial.process_source_with_probe(
+                Int(mono.unsafe_ptr()), Int(out_l.unsafe_ptr()), Int(out_r.unsafe_ptr()),
+                128, 1.0, 0.4, 0.0, 4.5, 0.2, 0.0, 0.0, probe,
+            ),
+            PHX_AUD_OK,
+        )
+        for j in range(128):
+            assert_true(_is_finite_f32(out_l[j]) and _is_finite_f32(out_r[j]))
+
+    # 5. 2D FDTD Wave Simulator: CFL rejection + stable propagation + PML decay + WAV -> Convolver roundtrip!
+    var bad_fdtd = Fdtd2DSolver()
+    assert_equal(bad_fdtd.init_in_arena(arena, 32, 32, sr, 0.001, 4, 0.15), PHX_AUD_ERR_INVALID)
+
+    var dx = fdtd_min_stable_dx(sr, 2, 0.90)
+    assert_true(fdtd_cfl_number(sr, dx) < FDTD_CFL_2D_MAX)
+    var fdtd = Fdtd2DSolver()
+    assert_equal(fdtd.init_in_arena(arena, 48, 48, sr, dx, 6, 0.20), PHX_AUD_OK)
+    fdtd.add_room_walls(7, 1)
+    fdtd.add_wall_rect(22, 16, 25, 30, 1)  # interior diffraction obstacle
+
+    var ir_len = 512
+    var ir = List[Float32](length=ir_len, fill=Float32(0.0))
+    assert_equal(fdtd.bake_impulse_response(15, 24, 33, 24, Int(ir.unsafe_ptr()), ir_len, True), PHX_AUD_OK)
+    var ir_peak: Float32 = 0.0
+    for i in range(ir_len):
+        assert_true(_is_finite_f32(ir[i]))
+        var a = -ir[i] if ir[i] < Float32(0.0) else ir[i]
+        if a > ir_peak:
+            ir_peak = a
+    assert_true(ir_peak > Float32(0.9))
+
+    # Serialize baked FDTD IR to WAV F32 in memory -> decode -> load into PartitionedConvolver!
+    var wav_sz = wav_encoded_size(ir_len, 1, 32)
+    var wav_buf = List[UInt8](length=wav_sz, fill=0)
+    assert_equal(encode_wav_f32_to_memory(Int(ir.unsafe_ptr()), ir_len, 1, sr, 32, Int(wav_buf.unsafe_ptr()), wav_sz), wav_sz)
+    var ir_dec = List[Float32](length=ir_len, fill=Float32(0.0))
+    var dh = decode_wav_memory_to_f32(Int(wav_buf.unsafe_ptr()), wav_sz, Int(ir_dec.unsafe_ptr()), ir_len)
+    assert_true(dh.is_ok() and dh.num_frames == ir_len)
+
+    var conv = PartitionedConvolver()
+    assert_equal(conv.init_in_arena(arena, 64, ir_len, True), PHX_AUD_OK)
+    assert_equal(conv.load_ir(Int(ir_dec.unsafe_ptr()), ir_len), PHX_AUD_OK)
+    var conv_out = List[Float32](length=256, fill=Float32(0.0))
+    assert_equal(conv.process_mono(Int(mono.unsafe_ptr()), Int(conv_out.unsafe_ptr()), 256), PHX_AUD_OK)
+    var conv_e: Float64 = 0.0
+    for i in range(256):
+        assert_true(_is_finite_f32(conv_out[i]))
+        conv_e += Float64(conv_out[i] * conv_out[i])
+    assert_true(conv_e > 1e-4)
+
+    # 10,000-block physical/spatial fuzz: 0 NaN/Inf
+    for b in range(10000):
+        if (b & 255) == 0:
+            m_metal.strike(0.8, 0.25 + Float64(b % 5) * 0.1, 1.0)
+        m_metal.process_mono(Int(mono.unsafe_ptr()), 64)
+        for j in range(64):
+            assert_true(_is_finite_f32(mono[j]))
+
+    keep(mem)
+    keep(mono)
+    keep(buf_m)
+    keep(buf_s)
+    keep(out_l)
+    keep(out_r)
+    keep(ir)
+    keep(wav_buf)
+    keep(ir_dec)
+    keep(conv_out)
+
+
 def main() raises:
     test_phase_a_core()
     test_phase_b_clock_and_pdc_dag()
     test_phase_b_fft_and_zero_latency_convolver()
     test_phase_b_studio_dsp_synth_reverb_and_10k_fuzz()
+    test_phase_c_physics_ambisonics_and_fdtd()
     print(
-        "PASS test_audio | Phase A+B zero-heap: Arena/Engine/SPSC + 32B Events/Clock + PDC DAG/Sidechain + FFT(<1e-5) + 0-lat Non-Uniform Convolver + ZDF SVF/VCA/ADAA/Delay/Chorus + SIMD8 PolySynth + 16-line FDN (10k fuzz: 0 NaN/Inf)"
+        "PASS test_audio | Phase A+B+C zero-heap: RT Core/SPSC + DAW/PDC/FFT/Convolver/Synth/FDN + Waveguides/SIMD Modal + FOA/HRTF/64B AcousticEnvProbe + 2D FDTD->WAV->Convolver (10k fuzz: 0 NaN/Inf)"
     )

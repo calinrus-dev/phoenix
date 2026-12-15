@@ -128,13 +128,15 @@ def main() raises:
 
 ZERO_HEAP_RT_OBJ_MOJO = """
 from phx_audio import (
-    AdaaSaturator, AudioArena, AudioClipDesc, AudioCmd, AudioEngine, AudioEvent,
-    AudioGraph, BiquadCoeffs, CMD_VOICE_PLAY_CLIP, ConstantPowerPanner, CytomicSvf,
-    DistanceOcclusionFilter, EDGE_AUDIO, EventBlockBuffer, FdnReverb, FusedAudioPlan,
+    AcousticEnvProbe, AdaaSaturator, AudioArena, AudioClipDesc, AudioCmd, AudioEngine,
+    AudioEvent, AudioGraph, BiquadCoeffs, CMD_VOICE_PLAY_CLIP, ConstantPowerPanner,
+    CytomicSvf, DistanceOcclusionFilter, EDGE_AUDIO, EventBlockBuffer, FdnReverb,
+    Fdtd2DSolver, FoaBinauralDecoder, FoaBus, FusedAudioPlan, MAT_METAL, ModalSynthSimd,
     MusicalClock, NODE_INPUT, NODE_MIX_SUM, NODE_OUTPUT, PartitionedConvolver,
-    PolySynthSimd8, PolyphaseResampler, Radix2Fft, StereoChorusFlanger,
-    TruePeakLimiter, VcaDynamics, decode_wav_memory_to_f32, encode_wav_f32_to_memory,
-    execute_fused_audio_f32, measure_true_peak_dbtp,
+    PolySynthSimd8, PolyphaseResampler, Radix2Fft, SpatialAcousticProcessor,
+    StereoChorusFlanger, TruePeakLimiter, VcaDynamics, WaveguideString, WaveguideTube,
+    decode_wav_memory_to_f32, encode_wav_f32_to_memory, execute_fused_audio_f32,
+    fdtd_min_stable_dx, measure_true_peak_dbtp,
 )
 
 @export("phx_freestanding_rt_step")
@@ -164,7 +166,7 @@ def phx_freestanding_rt_step(arena_addr: Int, arena_cap: Int, in_addr: Int, out_
     _ = measure_true_peak_dbtp(out_addr, 64, 2)
     _ = encode_wav_f32_to_memory(out_addr, 16, 2, 48000, 16, in_addr, 256)
     _ = decode_wav_memory_to_f32(in_addr, 256, out_addr, 64)
-    # Phase B freestanding DAW / Studio DSP / Synth / FFT / Convolver / FDN / PDC DAG
+    # Phase B
     var clk = MusicalClock(48000, 120.0)
     clk.playing = True
     _ = clk.advance_block(128)
@@ -205,6 +207,24 @@ def phx_freestanding_rt_step(arena_addr: Int, arena_cap: Int, in_addr: Int, out_
     _ = g.connect(nm, no, EDGE_AUDIO, Float32(1.0))
     _ = g.compile_and_swap()
     _ = g.process_block_planar(in_addr, out_addr, in_addr, out_addr, 64)
+    # Phase C: Physical Waveguides, SIMD Modal, FOA/HRTF/AcousticEnvProbe, 2D FDTD
+    var wgs = WaveguideString()
+    _ = wgs.init_in_arena(arena, 48000, 60.0)
+    wgs.pluck(220.0)
+    wgs.process_mono(out_addr, 64)
+    var wgt = WaveguideTube()
+    _ = wgt.init_in_arena(arena, 48000, 60.0)
+    wgt.process_mono(out_addr, 64)
+    var ms = ModalSynthSimd()
+    _ = ms.init_in_arena(arena, 48000, 32, MAT_METAL)
+    ms.strike(0.8, 0.3, 1.0)
+    ms.process_mono(out_addr, 64)
+    var sp = SpatialAcousticProcessor()
+    _ = sp.init_in_arena(arena, 48000, 64)
+    _ = sp.process_source_with_probe(in_addr, in_addr, out_addr, 64, 1.0, 0.2, 0.0, 3.0, 0.1, 0.0, 0.0, AcousticEnvProbe.default_room())
+    var fdtd = Fdtd2DSolver()
+    _ = fdtd.init_in_arena(arena, 32, 32, 48000, fdtd_min_stable_dx(48000, 2, 0.9), 4, 0.15)
+    _ = fdtd.bake_impulse_response(10, 16, 22, 16, out_addr, 64, True)
     return rc
 """
 

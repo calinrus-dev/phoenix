@@ -2,6 +2,7 @@
 
 from std.sys import argv
 from phx_core import pal_exit, pal_gpu_shutdown, pal_pool_shutdown, pal_vk_shutdown, pal_write_stderr
+from phx_cli.acoustic_cmd import cmd_acoustic_bake
 from phx_cli.bench_cmd import cmd_bench
 from phx_cli.commands import (
     cmd_graph,
@@ -34,6 +35,10 @@ def print_help():
     print(
         "  phoenix mipgen <input.png|raw> -o <prefix|out.phxmip> [--format png|phxmip|both]"
         " [--filter lanczos3|bilinear] [--normal-map] [--premultiply-alpha] [--levels N] [--size WxH] [-t N]"
+    )
+    print(
+        "  phoenix acoustic-bake -o <ir.wav> [--dims 2d|3d] [--grid WxH[xD]] [--dx M] [--sr HZ]"
+        " [--duration SEC] [--src X,Y[,Z]] [--dst X,Y[,Z]] [--wall-absorb A] [--obstacle X0,Y0,X1,Y1] [--gpu]"
     )
     print(
         '  phoenix run <input> -p "<expr>" [-o <output>] [--gpu] [--explain] [--dry-run] [--threads N]'
@@ -437,6 +442,67 @@ def _dispatch() raises:
                 target = a
                 i += 1
         cmd_graph(target, is_inline, width, height, dot)
+        return
+
+    if cmd == "acoustic-bake":
+        var out_path = String("")
+        var grid_spec = String("")
+        var dims = 2
+        var sr = 48000
+        var dur: Float64 = 0.15
+        var dx_m: Float64 = 0.0
+        var src_spec = String("")
+        var dst_spec = String("")
+        var wall_absorb: Float64 = 0.15
+        var pml_width = 6
+        var obstacle_spec = String("")
+        var use_gpu = False
+        var i = 2
+        while i < argc:
+            var a = String(args[i])
+            if (a == "-o" or a == "--output") and i + 1 < argc:
+                out_path = String(args[i + 1])
+                i += 2
+            elif a == "--grid" and i + 1 < argc:
+                grid_spec = String(args[i + 1])
+                i += 2
+            elif a == "--dims" and i + 1 < argc:
+                var dstr = String(args[i + 1]).lower()
+                dims = 3 if dstr == "3d" or dstr == "3" else 2
+                i += 2
+            elif a == "--sr" and i + 1 < argc:
+                sr = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--duration" and i + 1 < argc:
+                dur = Float64(String(args[i + 1]))
+                i += 2
+            elif a == "--dx" and i + 1 < argc:
+                dx_m = Float64(String(args[i + 1]))
+                i += 2
+            elif a == "--src" and i + 1 < argc:
+                src_spec = String(args[i + 1])
+                i += 2
+            elif a == "--dst" and i + 1 < argc:
+                dst_spec = String(args[i + 1])
+                i += 2
+            elif a == "--wall-absorb" and i + 1 < argc:
+                wall_absorb = Float64(String(args[i + 1]))
+                i += 2
+            elif a == "--pml" and i + 1 < argc:
+                pml_width = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--obstacle" and i + 1 < argc:
+                obstacle_spec = String(args[i + 1])
+                i += 2
+            elif a == "--gpu":
+                use_gpu = True
+                i += 1
+            else:
+                raise Error("Unknown flag for phoenix acoustic-bake: " + a)
+        cmd_acoustic_bake(
+            out_path, grid_spec, dims, sr, dur, dx_m,
+            src_spec, dst_spec, wall_absorb, pml_width, obstacle_spec, use_gpu,
+        )
         return
 
     if cmd == "bench":

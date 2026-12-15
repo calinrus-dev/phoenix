@@ -98,3 +98,56 @@ def pal_audio_probe_devices() -> AudioDeviceProbeResult:
 
     keep(buf)
     return res^
+
+
+def pal_vk_fdtd_bake(
+    nx: Int,
+    ny: Int,
+    nz: Int,
+    sample_rate: Int,
+    num_steps: Int,
+    pml_width: Int,
+    src_x: Int,
+    src_y: Int,
+    src_z: Int,
+    dst_x: Int,
+    dst_y: Int,
+    dst_z: Int,
+    dx_m: Float32,
+    speed_of_sound: Float32,
+    normalize_ir: Bool,
+    voxel_mat_addr: Int,
+    mat_absorb_addr: Int,
+    out_ir_addr: Int,
+) -> Int32:
+    """Runs 2D/3D Acoustic FDTD wave propagation on Vulkan 1.1+ Compute via `phx_vk_fdtd_bake`."""
+    # Pack PhxFdtdBakeDesc (16 x 4B = 64 bytes) cleanly in a small staging buffer
+    var desc = List[UInt8](length=64, fill=0)
+    var base = Int(desc.unsafe_ptr())
+    var u32p = Pointer[UInt32, MutUntrackedOrigin](unsafe_from_address=base)
+    var f32p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=base)
+    u32p[unsafe_offset=0] = UInt32(nx)
+    u32p[unsafe_offset=1] = UInt32(ny)
+    u32p[unsafe_offset=2] = UInt32(nz)
+    u32p[unsafe_offset=3] = UInt32(sample_rate)
+    u32p[unsafe_offset=4] = UInt32(num_steps)
+    u32p[unsafe_offset=5] = UInt32(pml_width)
+    u32p[unsafe_offset=6] = UInt32(src_x)
+    u32p[unsafe_offset=7] = UInt32(src_y)
+    u32p[unsafe_offset=8] = UInt32(src_z)
+    u32p[unsafe_offset=9] = UInt32(dst_x)
+    u32p[unsafe_offset=10] = UInt32(dst_y)
+    u32p[unsafe_offset=11] = UInt32(dst_z)
+    f32p[unsafe_offset=12] = dx_m
+    f32p[unsafe_offset=13] = speed_of_sound
+    u32p[unsafe_offset=14] = UInt32(1 if normalize_ir else 0)
+    u32p[unsafe_offset=15] = UInt32(0)
+
+    var rc = external_call["phx_vk_fdtd_bake", Int32](
+        _optr(base),
+        _optr(voxel_mat_addr),
+        _optr(mat_absorb_addr),
+        _optr(out_ir_addr),
+    )
+    keep(desc)
+    return rc

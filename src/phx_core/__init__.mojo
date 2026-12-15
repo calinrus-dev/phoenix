@@ -174,6 +174,7 @@ from .pal_audio import (
     PHX_AUDIO_BACKEND_PIPEWIRE,
     PHX_AUDIO_BACKEND_WASAPI,
     pal_audio_probe_devices,
+    pal_vk_fdtd_bake,
 )
 from .rational import (
     ROUND_CEIL,

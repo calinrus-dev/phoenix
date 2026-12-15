@@ -19,25 +19,23 @@ SHADERS = (
     ("phx_spv_h_scale", SHADER_DIR / "yuv420_h_scale.comp"),
     ("phx_spv_v_scale", SHADER_DIR / "yuv420_v_scale.comp"),
 )
+FDTD_HDR = ROOT / "pal" / "phx_vk_fdtd_spv.h"
+FDTD_SHADERS = (
+    ("phx_spv_fdtd_wave", SHADER_DIR / "fdtd_wave.comp"),
+)
 
 
-def main() -> int:
-    glslc = shutil.which("glslc")
-    if not glslc:
-        print("ERROR: glslc not found on PATH", file=sys.stderr)
-        return 1
-
+def _emit_header(glslc: str, out_hdr: Path, guard: str, shaders: tuple[tuple[str, Path], ...]) -> None:
     lines = [
         "/* Auto-generated embedded SPIR-V 1.3 Vulkan Compute shaders (scripts/compile_shaders.py). */",
-        "#ifndef PHOENIX_VK_SPV_H",
-        "#define PHOENIX_VK_SPV_H",
+        f"#ifndef {guard}",
+        f"#define {guard}",
         "",
         "#include <stdint.h>",
         "",
     ]
-
     with tempfile.TemporaryDirectory(prefix="phx_spv_") as td:
-        for sym, src in SHADERS:
+        for sym, src in shaders:
             spv_out = Path(td) / f"{sym}.spv"
             subprocess.run(
                 [glslc, "--target-env=vulkan1.1", "-O", str(src), "-o", str(spv_out)],
@@ -52,10 +50,18 @@ def main() -> int:
                 lines.append(f"    {chunk},")
             lines.append("};")
             lines.append("")
+    lines.append(f"#endif /* {guard} */")
+    out_hdr.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"GENERATED {out_hdr.relative_to(ROOT)} ({out_hdr.stat().st_size} bytes)")
 
-    lines.append("#endif /* PHOENIX_VK_SPV_H */")
-    OUT_HDR.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"GENERATED {OUT_HDR.relative_to(ROOT)} ({OUT_HDR.stat().st_size} bytes)")
+
+def main() -> int:
+    glslc = shutil.which("glslc")
+    if not glslc:
+        print("ERROR: glslc not found on PATH", file=sys.stderr)
+        return 1
+    _emit_header(glslc, OUT_HDR, "PHOENIX_VK_SPV_H", SHADERS)
+    _emit_header(glslc, FDTD_HDR, "PHOENIX_VK_FDTD_SPV_H", FDTD_SHADERS)
     return 0
 
 

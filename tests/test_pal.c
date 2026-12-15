@@ -2,6 +2,7 @@
 
 #include "../pal/phx_audio_io.h"
 #include "../pal/phx_pal.h"
+#include "../pal/phx_vk_fdtd.h"
 
 #include <assert.h>
 #include <stdatomic.h>
@@ -268,6 +269,13 @@ static void test_audio_pal_and_streamer(void) {
     phx_audio_streamer_close(streamer);
     phx_free_aligned(ring_mem);
     unlink(tmp_wav);
+
+    /* Vulkan Compute SPIR-V 2D/3D FDTD CFL validation gate (live GPU 2D/3D bake tested in test_cli.py) */
+    PhxFdtdBakeDesc bad2 = { 24u, 24u, 1u, 48000u, 64u, 4u, 8u, 12u, 0u, 16u, 12u, 0u, 0.001f, 343.0f, 1u, 0u };
+    PhxFdtdBakeDesc bad3 = { 24u, 24u, 16u, 48000u, 64u, 4u, 8u, 12u, 8u, 16u, 12u, 8u, 0.011f, 343.0f, 1u, 0u };
+    float ir64[64];
+    assert(phx_vk_fdtd_bake(&bad2, NULL, NULL, ir64) == -2); /* 2D CFL violation rejected */
+    assert(phx_vk_fdtd_bake(&bad3, NULL, NULL, ir64) == -2); /* 3D CFL violation rejected */
 }
 
 int main(void) {

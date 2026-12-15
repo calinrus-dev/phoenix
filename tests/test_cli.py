@@ -133,7 +133,42 @@ def main() -> int:
         assert "Branch: a" in r_phx.stdout and "Branch: b" in r_phx.stdout
         assert out_a.exists() and out_b.exists()
 
-    print("PASS test_cli | probe(JSON), fused video, Int16 RGB24, fused audio+LUFS, .phx fan-out, domain error gate")
+        # 8) phoenix acoustic-bake: 2D CPU SIMD vs Vulkan Compute 2D parity + 3D Vulkan Compute IR bake!
+        ir_cpu = td / "ir_cpu.wav"
+        ir_vk2d = td / "ir_vk2d.wav"
+        ir_vk3d = td / "ir_vk3d.wav"
+        r_ab_cpu = run_cli(
+            "acoustic-bake", "-o", str(ir_cpu), "--dims", "2d", "--grid", "48x48",
+            "--dx", "0.012", "--sr", "48000", "--duration", "0.012",
+            "--src", "16,24", "--dst", "32,24", "--wall-absorb", "0.2",
+        )
+        assert "DONE acoustic-bake | backend=CPU-SIMD-2D" in r_ab_cpu.stdout and ir_cpu.exists()
+        p_ir = json.loads(run_cli("probe", str(ir_cpu), "--json").stdout)
+        assert p_ir["sample_rate"] == 48000 and p_ir["channels"] == 1 and p_ir["frames"] == 576
+
+        # If host has Vulkan GPU, verify CPU-vs-Vulkan 2D FDTD parity (< 1e-4 MAE) + 3D Vulkan bake!
+        dev_j = json.loads(run_cli("devices", "--json").stdout)
+        assert "audio" in dev_j and len(dev_j["audio"]["devices"]) >= 1
+        if dev_j.get("vulkan", {}).get("available"):
+            r_ab_vk2 = run_cli(
+                "acoustic-bake", "-o", str(ir_vk2d), "--dims", "2d", "--grid", "48x48",
+                "--dx", "0.012", "--sr", "48000", "--duration", "0.012",
+                "--src", "16,24", "--dst", "32,24", "--wall-absorb", "0.2", "--gpu",
+            )
+            assert "backend=Vulkan-Compute-2D" in r_ab_vk2.stdout and ir_vk2d.exists()
+            c_vals = struct.unpack("<576f", ir_cpu.read_bytes()[44:])
+            g_vals = struct.unpack("<576f", ir_vk2d.read_bytes()[44:])
+            max_diff = max(abs(a - b) for a, b in zip(c_vals, g_vals))
+            assert max_diff < 1e-4, f"CPU vs Vulkan 2D FDTD parity mismatch: max_diff={max_diff}"
+
+            r_ab_vk3 = run_cli(
+                "acoustic-bake", "-o", str(ir_vk3d), "--dims", "3d", "--grid", "32x32x24",
+                "--dx", "0.016", "--sr", "48000", "--duration", "0.010",
+                "--src", "12,16,12", "--dst", "20,16,12", "--gpu",
+            )
+            assert "backend=Vulkan-Compute-3D" in r_ab_vk3.stdout and ir_vk3d.exists()
+
+    print("PASS test_cli | probe(JSON), devices(audio+gpu+vk), fused video/audio, .phx fan-out, acoustic-bake (2D CPU==Vulkan parity + 3D Vulkan)")
     return 0
 
 
