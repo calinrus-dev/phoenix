@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "../pal/phx_audio_io.h"
 #include "../pal/phx_pal.h"
 
 #include <assert.h>
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef struct {
@@ -184,12 +186,97 @@ static void test_stream_reader_and_signal(void) {
     phx_stream_close_read((int32_t)fds[0]);
 }
 
+static void pal_audio_null_cb(const float* in_pcm, float* out_pcm, uint32_t frames, void* ctx) {
+    (void)in_pcm;
+    uint32_t* cnt = (uint32_t*)ctx;
+    *cnt += frames;
+    for (uint32_t i = 0u; i < frames * 2u; ++i) {
+        out_pcm[i] = 0.5f;
+    }
+}
+
+static void test_audio_pal_and_streamer(void) {
+    PhxAudioDeviceList list;
+    assert(phx_audio_probe_devices(&list) == PHX_AUDIO_OK);
+    assert(list.device_count >= 1u);
+
+    /* Null/offline deterministic stream */
+    PhxAudioConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.backend_pref = PHX_AUDIO_BACKEND_NULL;
+    cfg.sample_rate = 48000u;
+    cfg.channels = 2u;
+    cfg.quantum_frames = 128u;
+    uint32_t rendered = 0u;
+    PhxAudioStream* st = NULL;
+    assert(phx_audio_open(&cfg, pal_audio_null_cb, &rendered, &st) == PHX_AUDIO_OK);
+    assert(phx_audio_start(st) == PHX_AUDIO_OK);
+    float out[256];
+    assert(phx_audio_null_render(st, NULL, out, 128u) == PHX_AUDIO_OK);
+    assert(rendered == 128u && out[0] == 0.5f && out[255] == 0.5f);
+    PhxAudioStats stats;
+    assert(phx_audio_get_stats(st, &stats) == PHX_AUDIO_OK);
+    assert(stats.callbacks_total == 1u && stats.frames_total == 128u && stats.ftz_daz_active == 1u);
+    assert(phx_audio_stop(st) == PHX_AUDIO_OK);
+    phx_audio_close(st);
+
+    /* Async lock-free WAV file streamer -> 64B SPSC ring */
+    char tmp_wav[] = "/tmp/phx_stream_wav_XXXXXX";
+    int fd = mkstemp(tmp_wav);
+    assert(fd >= 0);
+    const uint32_t nf = 256u;
+    const uint32_t data_bytes = nf * 2u * 4u;
+    uint8_t hdr[44];
+    memset(hdr, 0, sizeof(hdr));
+    memcpy(hdr, "RIFF", 4u);
+    uint32_t riff_sz = 36u + data_bytes;
+    memcpy(hdr + 4, &riff_sz, 4u);
+    memcpy(hdr + 8, "WAVEfmt ", 8u);
+    uint32_t fmt_sz = 16u; uint16_t fmt_f32 = 3u; uint16_t ch = 2u; uint32_t sr = 48000u;
+    uint32_t br = sr * 8u; uint16_t ba = 8u; uint16_t bps = 32u;
+    memcpy(hdr + 16, &fmt_sz, 4u); memcpy(hdr + 20, &fmt_f32, 2u); memcpy(hdr + 22, &ch, 2u);
+    memcpy(hdr + 24, &sr, 4u); memcpy(hdr + 28, &br, 4u); memcpy(hdr + 32, &ba, 2u); memcpy(hdr + 34, &bps, 2u);
+    memcpy(hdr + 36, "data", 4u); memcpy(hdr + 40, &data_bytes, 4u);
+    assert(write(fd, hdr, 44u) == 44);
+    float pcm[512];
+    for (uint32_t i = 0u; i < 512u; ++i) pcm[i] = (float)i * 0.001f;
+    assert(write(fd, pcm, sizeof(pcm)) == (ssize_t)sizeof(pcm));
+    close(fd);
+
+    void* ring_mem = phx_alloc_zeroed(PHX_AUDIO_SPSC_HDR_BYTES + 1024u * 8u, 64u);
+    assert(ring_mem != NULL);
+    PhxAudioSpscView ring;
+    assert(phx_audio_spsc_init(ring_mem, 1024u, 8u, &ring) == PHX_AUDIO_OK);
+    PhxAudioStreamerConfig scfg = { tmp_wav, &ring, 0u, 0u };
+    PhxAudioStreamer* streamer = NULL;
+    assert(phx_audio_streamer_open(&scfg, &streamer) == PHX_AUDIO_OK);
+
+    float popped[512];
+    uint32_t got = 0u;
+    for (int tries = 0; tries < 500 && got < nf; ++tries) {
+        got += phx_audio_spsc_pop(&ring, popped + got * 2u, nf - got);
+        if (got < nf) {
+            struct timespec ts = { 0, 1000000L };
+            nanosleep(&ts, NULL);
+        }
+    }
+    assert(got == nf);
+    assert(popped[0] == 0.0f && popped[511] > 0.51f);
+    PhxAudioStreamerInfo sinfo;
+    assert(phx_audio_streamer_info(streamer, &sinfo) == PHX_AUDIO_OK);
+    assert(sinfo.sample_rate == 48000u && sinfo.channels == 2u && sinfo.is_error == 0u);
+    phx_audio_streamer_close(streamer);
+    phx_free_aligned(ring_mem);
+    unlink(tmp_wav);
+}
+
 int main(void) {
     test_pool_and_recursion();
     test_cow_buffer_and_dlpack();
     test_file_io_and_empty_guard();
     test_async_stage_queue_and_thread();
     test_stream_reader_and_signal();
-    printf("PASS pal_test | pool, async stage queue, CoW buffer, DLPack v1.0, mmap/stream/buffered writer\n");
+    test_audio_pal_and_streamer();
+    printf("PASS pal_test | pool, async stage queue, CoW buffer, DLPack v1.0, mmap/stream/buffered writer, audio PAL+SPSC+streamer\n");
     return 0;
 }

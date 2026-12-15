@@ -109,9 +109,9 @@ def cmd_bench(threads: Int, frames: Int, run_gpu: Bool = False) raises:
         ain[i * 2] = s
         ain[i * 2 + 1] = s
     var aplan = FusedAudioPlan(-1.5, 1.15, True)
-    aplan.add_biquad(BiquadCoeffs.low_shelf(48000.0, 120.0, 2.0, 0.707))
-    aplan.add_biquad(BiquadCoeffs.peaking(48000.0, 1000.0, -1.5, 1.4))
-    aplan.add_biquad(BiquadCoeffs.high_shelf(48000.0, 8000.0, 1.5, 0.707))
+    _ = aplan.add_biquad(BiquadCoeffs.low_shelf(48000.0, 120.0, 2.0, 0.707))
+    _ = aplan.add_biquad(BiquadCoeffs.peaking(48000.0, 1000.0, -1.5, 1.4))
+    _ = aplan.add_biquad(BiquadCoeffs.high_shelf(48000.0, 8000.0, 1.5, 0.707))
 
     var t2 = pal_time_ns()
     var am = execute_fused_audio_f32(

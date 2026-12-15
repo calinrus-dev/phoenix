@@ -1,4 +1,11 @@
-"""Freestanding in-memory RIFF/WAVE PCM16 & IEEE Float32 parser and writer (zero OS I/O)."""
+"""Freestanding Zero-Heap in-memory RIFF/WAVE PCM16 & IEEE Float32 parser and writer (zero OS I/O)."""
+
+from .arena import (
+    PHX_AUD_ERR_CAPACITY,
+    PHX_AUD_ERR_FORMAT,
+    PHX_AUD_ERR_INVALID,
+    PHX_AUD_OK,
+)
 
 comptime WAV_FORMAT_PCM_S16: Int32 = 1
 comptime WAV_FORMAT_F32: Int32 = 3
@@ -21,7 +28,9 @@ def _rd_u32_le(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
 
 
 @always_inline
-def _match_tag(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int, a: UInt8, b: UInt8, c: UInt8, d: UInt8) -> Bool:
+def _match_tag(
+    ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int, a: UInt8, b: UInt8, c: UInt8, d: UInt8
+) -> Bool:
     return (
         ptr[unsafe_offset=off] == a
         and ptr[unsafe_offset=off + 1] == b
@@ -46,7 +55,7 @@ def _wr_u32_le(dst: Pointer[UInt8, MutUntrackedOrigin], off: Int, v: UInt32):
 
 @fieldwise_init
 struct WavHeader(Copyable, Movable, TrivialRegisterPassable):
-    """Parsed RIFF/WAVE stream descriptor pointing into caller-owned memory."""
+    """Parsed RIFF/WAVE stream descriptor pointing into caller-owned memory (zero heap/raises)."""
 
     var sample_rate: Int
     var channels: Int
@@ -55,18 +64,28 @@ struct WavHeader(Copyable, Movable, TrivialRegisterPassable):
     var data_offset: Int
     var data_bytes: Int
     var num_frames: Int
+    var status: Int32
 
+    @staticmethod
+    def error(code: Int32) -> Self:
+        return Self(0, 0, 0, 0, 0, 0, 0, code)
+
+    @always_inline
+    def is_ok(self) -> Bool:
+        return self.status == PHX_AUD_OK
+
+    @always_inline
     def is_float32(self) -> Bool:
         return self.audio_format == WAV_FORMAT_F32
 
 
-def parse_wav_memory(data_addr: Int, size: Int) raises -> WavHeader:
-    """Parses a RIFF/WAVE PCM16 or IEEE Float32 buffer strictly in memory (zero OS I/O)."""
-    if size < WAV_HEADER_SIZE:
-        raise Error("Buffer too small to be a RIFF/WAVE stream")
+def parse_wav_memory(data_addr: Int, size: Int) -> WavHeader:
+    """Parses a RIFF/WAVE PCM16 or IEEE Float32 buffer strictly in memory (zero OS I/O, zero raises)."""
+    if data_addr == 0 or size < WAV_HEADER_SIZE:
+        return WavHeader.error(PHX_AUD_ERR_FORMAT)
     var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
     if not _match_tag(ptr, 0, 0x52, 0x49, 0x46, 0x46) or not _match_tag(ptr, 8, 0x57, 0x41, 0x56, 0x45):
-        raise Error("Invalid RIFF/WAVE magic header")
+        return WavHeader.error(PHX_AUD_ERR_FORMAT)
 
     var has_fmt = False
     var has_data = False
@@ -106,9 +125,9 @@ def parse_wav_memory(data_addr: Int, size: Int) raises -> WavHeader:
         pos = body + advance
 
     if not has_fmt or not has_data:
-        raise Error("WAV missing required fmt or data chunk")
+        return WavHeader.error(PHX_AUD_ERR_FORMAT)
     if channels <= 0 or sample_rate <= 0:
-        raise Error("Invalid WAV channels or sample_rate")
+        return WavHeader.error(PHX_AUD_ERR_FORMAT)
 
     var afmt: Int32
     var frame_bytes: Int
@@ -119,11 +138,18 @@ def parse_wav_memory(data_addr: Int, size: Int) raises -> WavHeader:
         afmt = WAV_FORMAT_F32
         frame_bytes = channels * 4
     else:
-        raise Error("Unsupported WAV encoding (supports PCM16 and IEEE Float32)")
+        return WavHeader.error(PHX_AUD_ERR_FORMAT)
 
     var num_frames = data_bytes // frame_bytes
     return WavHeader(
-        sample_rate, channels, bits_per_sample, afmt, data_offset, data_bytes, num_frames
+        sample_rate,
+        channels,
+        bits_per_sample,
+        afmt,
+        data_offset,
+        data_bytes,
+        num_frames,
+        PHX_AUD_OK,
     )
 
 
@@ -132,12 +158,14 @@ def decode_wav_memory_to_f32(
     wav_size: Int,
     dst_f32_addr: Int,
     dst_cap_samples: Int,
-) raises -> WavHeader:
-    """Decodes an in-memory WAV (PCM16 or Float32) into caller-provided interleaved Float32 memory."""
+) -> WavHeader:
+    """Decodes an in-memory WAV (PCM16 or Float32) into caller-provided Float32 memory (zero raises)."""
     var hdr = parse_wav_memory(wav_addr, wav_size)
+    if not hdr.is_ok():
+        return hdr
     var total_samples = hdr.num_frames * hdr.channels
-    if total_samples > dst_cap_samples:
-        raise Error("Destination Float32 buffer too small for WAV decode")
+    if dst_f32_addr == 0 or total_samples > dst_cap_samples:
+        return WavHeader.error(PHX_AUD_ERR_CAPACITY)
     var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_f32_addr)
     var pcm_addr = wav_addr + hdr.data_offset
 
@@ -177,29 +205,26 @@ def write_wav_header_memory(
     channels: Int,
     bits_per_sample: Int,
     data_bytes: Int,
-) raises -> Int:
-    """Writes a standard 44-byte RIFF/WAVE header into caller-owned memory."""
-    if dst_cap < WAV_HEADER_SIZE:
-        raise Error("Destination buffer too small for 44-byte WAV header")
+) -> Int:
+    """Writes a standard 44-byte RIFF/WAVE header into caller-owned memory. Returns 44 or negative error."""
+    if dst_addr == 0 or dst_cap < WAV_HEADER_SIZE:
+        return Int(PHX_AUD_ERR_CAPACITY)
     if sample_rate <= 0 or channels <= 0 or (bits_per_sample != 16 and bits_per_sample != 32):
-        raise Error("Invalid WAV header parameters (expected 16-bit PCM or 32-bit Float)")
+        return Int(PHX_AUD_ERR_INVALID)
     var dst = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=dst_addr)
     var fmt_code: UInt16 = 3 if bits_per_sample == 32 else 1
     var block_align = UInt16(channels * (bits_per_sample // 8))
     var byte_rate = UInt32(sample_rate * Int(block_align))
 
-    # "RIFF"
     dst[unsafe_offset=0] = 0x52
     dst[unsafe_offset=1] = 0x49
     dst[unsafe_offset=2] = 0x46
     dst[unsafe_offset=3] = 0x46
     _wr_u32_le(dst, 4, UInt32(36 + data_bytes))
-    # "WAVE"
     dst[unsafe_offset=8] = 0x57
     dst[unsafe_offset=9] = 0x41
     dst[unsafe_offset=10] = 0x56
     dst[unsafe_offset=11] = 0x45
-    # "fmt "
     dst[unsafe_offset=12] = 0x66
     dst[unsafe_offset=13] = 0x6D
     dst[unsafe_offset=14] = 0x74
@@ -211,7 +236,6 @@ def write_wav_header_memory(
     _wr_u32_le(dst, 28, byte_rate)
     _wr_u16_le(dst, 32, block_align)
     _wr_u16_le(dst, 34, UInt16(bits_per_sample))
-    # "data"
     dst[unsafe_offset=36] = 0x64
     dst[unsafe_offset=37] = 0x61
     dst[unsafe_offset=38] = 0x74
@@ -228,15 +252,21 @@ def encode_wav_f32_to_memory(
     bits_per_sample: Int,
     dst_addr: Int,
     dst_cap: Int,
-) raises -> Int:
-    """Encodes interleaved Float32 samples directly into a complete WAV buffer in memory."""
+) -> Int:
+    """Encodes interleaved Float32 samples into a WAV buffer in memory. Returns bytes written or < 0."""
+    if num_frames < 0 or channels <= 0 or src_f32_addr == 0 or dst_addr == 0:
+        return Int(PHX_AUD_ERR_INVALID)
     var total_samples = num_frames * channels
     var data_bytes = total_samples * (bits_per_sample // 8)
     var need = WAV_HEADER_SIZE + data_bytes
     if dst_cap < need:
-        raise Error("Destination buffer too small for WAV encode")
+        return Int(PHX_AUD_ERR_CAPACITY)
 
-    _ = write_wav_header_memory(dst_addr, dst_cap, sample_rate, channels, bits_per_sample, data_bytes)
+    var hrc = write_wav_header_memory(
+        dst_addr, dst_cap, sample_rate, channels, bits_per_sample, data_bytes
+    )
+    if hrc < 0:
+        return hrc
     var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_f32_addr)
     var payload_addr = dst_addr + WAV_HEADER_SIZE
 

@@ -179,9 +179,9 @@ def test_audio_bs1770_lufs_calibration() raises:
 
     # Verify -6 dB gain + 3-band EQ reduces LUFS cleanly without NaN or drift.
     var eq_plan = FusedAudioPlan(-6.0, 1.2, True)
-    eq_plan.add_biquad(BiquadCoeffs.low_shelf(48000.0, 120.0, 2.0, 0.707))
-    eq_plan.add_biquad(BiquadCoeffs.peaking(48000.0, 1000.0, -3.0, 1.4))
-    eq_plan.add_biquad(BiquadCoeffs.high_shelf(48000.0, 8000.0, 1.5, 0.707))
+    _ = eq_plan.add_biquad(BiquadCoeffs.low_shelf(48000.0, 120.0, 2.0, 0.707))
+    _ = eq_plan.add_biquad(BiquadCoeffs.peaking(48000.0, 1000.0, -3.0, 1.4))
+    _ = eq_plan.add_biquad(BiquadCoeffs.high_shelf(48000.0, 8000.0, 1.5, 0.707))
     var m2 = execute_fused_audio_f32(
         Int(buf_in.unsafe_ptr()), Int(buf_out.unsafe_ptr()), n, 2, sr, eq_plan
     )

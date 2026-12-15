@@ -41,6 +41,8 @@ struct WavInfo(Copyable, Movable, TrivialRegisterPassable):
 
 def parse_wav_header(data_addr: Int, size: Int) raises -> WavInfo:
     var hdr = parse_wav_memory(data_addr, size)
+    if not hdr.is_ok():
+        raise Error("Invalid or unsupported RIFF/WAVE header (code=" + String(hdr.status) + ")")
     var sfmt = SAMPLE_F32_INTERLEAVED if hdr.audio_format == WAV_FORMAT_F32 else SAMPLE_PCM_S16
     return WavInfo(
         hdr.sample_rate,
@@ -88,12 +90,14 @@ struct WavReader(Movable):
             False,
         )
         var total_samples = self.info.num_frames * self.info.channels
-        _ = decode_wav_memory_to_f32(
+        var dec_hdr = decode_wav_memory_to_f32(
             self.file.data_addr,
             self.file.size,
             Int(frame.f32_ptr()),
             total_samples,
         )
+        if not dec_hdr.is_ok():
+            raise Error("Failed to decode WAV memory buffer (code=" + String(dec_hdr.status) + ")")
         return frame^
 
 
@@ -107,9 +111,11 @@ def write_wav_file(
 ) raises:
     var bits = 32 if sample_format == SAMPLE_F32_INTERLEAVED else 16
     var hdr = List[UInt8](length=WAV_HEADER_SIZE, fill=0)
-    _ = write_wav_header_memory(
+    var hrc = write_wav_header_memory(
         Int(hdr.unsafe_ptr()), WAV_HEADER_SIZE, sample_rate, channels, bits, data_bytes
     )
+    if hrc < 0:
+        raise Error("Failed to serialize WAV header (code=" + String(hrc) + ")")
 
     var w = BufferedWriter(path)
     w.write_raw(Int(hdr.unsafe_ptr()), WAV_HEADER_SIZE)

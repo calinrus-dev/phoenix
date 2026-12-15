@@ -19,7 +19,7 @@ LAYER_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "phx_cli": frozenset({"phx_audio", "phx_core", "phx_io", "phx_dsp", "phx_codec", "phx_graph", "phx_cli"}),
 }
 
-HARD_LINE_CAP = 850
+HARD_LINE_CAP = 800
 
 IMPORT_FROM_RE = re.compile(r"^\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\b")
 IMPORT_PLAIN_RE = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)")
@@ -53,8 +53,10 @@ def check_mojo_sources(errors: list[str]) -> int:
             stripped = line.split("#", 1)[0]
             if PYTHON_IMPORT_RE.search(stripped):
                 errors.append(f"{rel}:{lineno}: Python interop is forbidden in src/")
-            if EXTERNAL_CALL_RE.search(stripped) and rel != "src/phx_core/pal.mojo":
-                errors.append(f"{rel}:{lineno}: external_call is only permitted in src/phx_core/pal.mojo")
+            if EXTERNAL_CALL_RE.search(stripped) and not (
+                rel.startswith("src/phx_core/pal") and rel.endswith(".mojo")
+            ):
+                errors.append(f"{rel}:{lineno}: external_call is only permitted in src/phx_core/pal*.mojo")
             if LIBAV_RE.search(stripped):
                 errors.append(f"{rel}:{lineno}: libav* reference forbidden in clean-room core")
 

@@ -1,7 +1,7 @@
 """Streaming raw frame recorder (`phoenix record`): stdin / named pipe -> MP4 Faststart (O(1) RAM)."""
 
 from std.benchmark import keep
-from phx_audio import PolyphaseResampler
+from phx_audio import AudioArena, PHX_AUD_OK, PolyphaseResampler
 from phx_codec import (
     Av1Encoder,
     H264Encoder,
@@ -140,6 +140,8 @@ def _drain_audio_to_opus(
         var n48 = resampler.value().process_interleaved(
             Int(f32_in.unsafe_ptr()), got_frames, Int(f32_48k.unsafe_ptr()), cap
         )
+        if n48 < 0:
+            raise Error("PolyphaseResampler error in record_cmd (code=" + String(n48) + ")")
         for k in range(n48 * channels):
             opus_fifo.append(f32_48k[k])
     else:
@@ -250,6 +252,7 @@ def cmd_record(
     var audio_is_s16 = String(audio_fmt.strip()).lower() == "s16"
     var opus_enc: Optional[OpusEncoder] = None
     var audio_rs: Optional[PolyphaseResampler] = None
+    var audio_rs_mem = List[UInt8]()
     var audio_track: Optional[Mp4EncodedTrack] = None
     var audio_raw_buf = List[UInt8]()
     var audio_f32_in = List[Float32]()
@@ -277,7 +280,13 @@ def cmd_record(
         audio_track = Mp4EncodedTrack("soun", "Opus", 48000, 0, 0, astsd^)
         opus_enc = oenc^
         if audio_rate != 48000:
-            audio_rs = PolyphaseResampler(audio_rate, 48000, audio_ch)
+            var need = PolyphaseResampler.required_bytes(audio_ch)
+            audio_rs_mem = List[UInt8](length=need, fill=0)
+            var rs_arena = AudioArena(Int(audio_rs_mem.unsafe_ptr()), need)
+            var rs = PolyphaseResampler()
+            if rs.init_in_arena(rs_arena, audio_rate, 48000, audio_ch) != PHX_AUD_OK:
+                raise Error("Failed to initialize PolyphaseResampler in record_cmd")
+            audio_rs = rs
         audio_frames_per_vframe = (audio_rate * fps_den) // fps_num
         if audio_frames_per_vframe < 64:
             audio_frames_per_vframe = 64
@@ -496,6 +505,7 @@ def cmd_record(
                 audio_track.value(), audio_pts, audio_frames_per_vframe,
             )
         _flush_opus_fifo(opus_enc.value(), opus_fifo, audio_ch, audio_track.value(), audio_pts)
+        keep(audio_rs_mem)
         pal_stream_close_read(audio_fd)
 
     if len(out_payloads) == 0:

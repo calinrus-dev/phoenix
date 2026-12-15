@@ -132,6 +132,22 @@ def build_relocatable_bundle() -> Path:
     ])
     (pc_dir / "phoenix-pal.pc").write_text(pc_text, encoding="utf-8")
 
+    audio_pc_text = "\n".join([
+        "prefix=${pcfiledir}/../..",
+        "exec_prefix=${prefix}",
+        "libdir=${exec_prefix}/lib",
+        "includedir=${prefix}/include",
+        "",
+        "Name: phoenix-audio",
+        "Description: Phoenix freestanding C11 real-time audio I/O & lock-free SPSC ABI (MIT OR Apache-2.0)",
+        f"Version: {VERSION}",
+        "Libs: -L${libdir} -lphoenix_pal",
+        "Libs.private: -lpthread -ldl",
+        "Cflags: -I${includedir} -I${includedir}/phoenix",
+        "",
+    ])
+    (pc_dir / "phoenix-audio.pc").write_text(audio_pc_text, encoding="utf-8")
+
     tar_path = DIST_DIR / f"{stem}.tar.gz"
     with tarfile.open(tar_path, "w:gz") as tf:
         _add_dir_to_tar(tf, bundle_dir, stem)

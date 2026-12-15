@@ -166,6 +166,15 @@ from .pal import (
     pal_vk_shutdown,
     pal_write_stderr,
 )
+from .pal_audio import (
+    AudioDeviceProbeResult,
+    PHX_AUDIO_BACKEND_ALSA,
+    PHX_AUDIO_BACKEND_AUTO,
+    PHX_AUDIO_BACKEND_NULL,
+    PHX_AUDIO_BACKEND_PIPEWIRE,
+    PHX_AUDIO_BACKEND_WASAPI,
+    pal_audio_probe_devices,
+)
 from .rational import (
     ROUND_CEIL,
     ROUND_FLOOR,

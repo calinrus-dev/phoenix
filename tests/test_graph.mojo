@@ -95,7 +95,7 @@ def test_phx_fanout_dag_and_audio() raises:
         "gain(db=-1.5) |> gain(db=-0.5) |> eq_lowshelf(freq=120, gain_db=2.0, q=0.707) |> eq_peak(freq=1000, gain_db=-1.5, q=1.4) |> width(amount=1.15) |> measure_lufs()"
     )
     var ac = compile_audio_pipeline(AudioFormat(48000, 2, SAMPLE_F32_INTERLEAVED, DOMAIN_HOST_LINEAR), aops)
-    assert_equal(len(ac.plan.biquads), 2)
+    assert_equal(ac.plan.num_biquads, 2)
     assert_almost_equal(ac.plan.width, 1.15, atol=1e-6)
     assert_true(ac.plan.measure_lufs)
 

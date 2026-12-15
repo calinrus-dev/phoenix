@@ -26,6 +26,7 @@ from phx_core import (
     Rational64,
     VideoFrame,
     copy_bytes,
+    pal_audio_probe_devices,
     pal_cpu_count,
     pal_peak_rss_kb,
     pal_time_ns,
@@ -66,10 +67,25 @@ def cmd_devices(as_json: Bool):
     var cpus = pal_cpu_count()
     var ginfo = probe_gpu_device()
     var vinfo = probe_vk_device()
+    var ainfo = pal_audio_probe_devices()
     var caps = codec_caps_summary()
     if as_json:
         var gpu_str = "true" if ginfo.available else "false"
         var vk_str = "true" if vinfo.available else "false"
+        var devs_json = String("[")
+        for i in range(len(ainfo.device_ids)):
+            if i > 0:
+                devs_json += ","
+            devs_json += (
+                '{"id":"'
+                + ainfo.device_ids[i]
+                + '","name":"'
+                + ainfo.device_names[i]
+                + '","backend_id":'
+                + String(ainfo.device_backends[i])
+                + "}"
+            )
+        devs_json += "]"
         print(
             '{"cpu_threads":'
             + String(cpus)
@@ -97,6 +113,16 @@ def cmd_devices(as_json: Bool):
             + String(vinfo.api_patch)
             + '","vram_mib":'
             + String(vinfo.vram_mib())
+            + '},"audio":{"pipewire":'
+            + ("true" if ainfo.pipewire_available else "false")
+            + ',"pipewire_version":"'
+            + ainfo.pipewire_version
+            + '","alsa":'
+            + ("true" if ainfo.alsa_available else "false")
+            + ',"wasapi":'
+            + ("true" if ainfo.wasapi_available else "false")
+            + ',"devices":'
+            + devs_json
             + '},"codecs":{"dav1d":'
             + ("true" if has_dav1d() else "false")
             + ',"svt_av1":'
@@ -117,6 +143,9 @@ def cmd_devices(as_json: Bool):
     print("CPU:    " + String(cpus) + " logical threads (Hybrid atomic strip pool + AVX2/FMA)")
     print("CUDA:   " + ginfo.describe())
     print("Vulkan: " + vinfo.describe())
+    print("Audio:  " + ainfo.describe())
+    for i in range(len(ainfo.device_ids)):
+        print("        [" + ainfo.device_ids[i] + "] " + ainfo.device_names[i])
     print("Codecs: " + caps)
 
 

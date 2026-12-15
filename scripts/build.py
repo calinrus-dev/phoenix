@@ -20,6 +20,9 @@ PAL_SOURCES = (
     PAL_DIR / "phx_vk.c",
     PAL_DIR / "phx_codecs.c",
     PAL_DIR / "phx_nvcodec.c",
+    PAL_DIR / "phx_audio_io.c",
+    PAL_DIR / "phx_audio_backends.c",
+    PAL_DIR / "phx_audio_stream.c",
 )
 PAL_LIB = BUILD_DIR / "libphoenix_pal.a"
 CLI_BIN = BUILD_DIR / "phoenix"
@@ -178,6 +181,36 @@ def test_pal() -> None:
     env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"
     print("+", str(out_bin), flush=True)
     subprocess.run([str(out_bin)], cwd=ROOT, env=env, check=True)
+
+    # ThreadSanitizer (TSan) verification on lock-free 64B SPSC rings & null audio backend
+    tsan_bin = BUILD_DIR / "tests" / "test_audio_tsan"
+    tsan_cmd = [
+        cc,
+        "-std=c11",
+        "-O2",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsanitize=thread",
+        "-fno-omit-frame-pointer",
+        "-pthread",
+        "-I",
+        str(PAL_DIR),
+        str(PAL_DIR / "phx_pal.c"),
+        str(PAL_DIR / "phx_audio_io.c"),
+        str(PAL_DIR / "phx_audio_backends.c"),
+        str(PAL_DIR / "phx_audio_stream.c"),
+        str(ROOT / "tests" / "test_audio_tsan.c"),
+        "-o",
+        str(tsan_bin),
+        "-ldl",
+    ]
+    _run(tsan_cmd, env=_mojo_env())
+    tsan_env = os.environ.copy()
+    tsan_env["TSAN_OPTIONS"] = "halt_on_error=1:second_deadlock_stack=1"
+    print("+", str(tsan_bin), flush=True)
+    subprocess.run([str(tsan_bin)], cwd=ROOT, env=tsan_env, check=True)
 
 
 def build_cli(opt_level: str = "3", bitexact: bool = False) -> Path:

@@ -407,12 +407,12 @@ struct CompiledAudioPipeline(Movable):
     def __init__(
         out self,
         input_format: AudioFormat,
-        var plan: FusedAudioPlan,
+        plan: FusedAudioPlan,
         stage_count_raw: Int,
         var opt_log: List[String],
     ):
         self.input_format = input_format
-        self.plan = plan^
+        self.plan = plan
         self.stage_count_raw = stage_count_raw
         self.opt_log = opt_log^
 
@@ -466,6 +466,7 @@ def compile_audio_pipeline(
 
     var plan = FusedAudioPlan(total_gain_db, width, measure_lufs)
     for i in range(len(biquads)):
-        plan.add_biquad(biquads[i])
+        if plan.add_biquad(biquads[i]) != 0:
+            raise Error("FusedAudioPlan exceeded MAX_BIQUADS (8)")
 
-    return CompiledAudioPipeline(input_format, plan^, len(ops), opt_log^)
+    return CompiledAudioPipeline(input_format, plan, len(ops), opt_log^)
