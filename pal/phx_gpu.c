@@ -582,6 +582,65 @@ static const char PHX_CUDA_KERNELS_SRC[] =
 "    duv_p[by * dpitch + bx * 2 + 1] = to_u8(co.v_r * ar + co.v_g * ag + co.v_b * ab + 128.0f);\n"
 "}\n"
 "\n"
+"__global__ void phx_k_packed_rgb_to_nv12(\n"
+"    const unsigned char* __restrict__ src_rgb,\n"
+"    int bpp, int is_bgr, int out_matrix, int out_range,\n"
+"    unsigned char* __restrict__ dy_p,\n"
+"    unsigned char* __restrict__ duv_p,\n"
+"    int dpitch, int width, int height\n"
+") {\n"
+"    int bx = blockIdx.x * blockDim.x + threadIdx.x;\n"
+"    int by = blockIdx.y * blockDim.y + threadIdx.y;\n"
+"    int dx0 = bx * 2, dy0 = by * 2;\n"
+"    if (dx0 >= width || dy0 >= height) return;\n"
+"    GpuColorCoeffs co = make_coeffs(out_matrix, out_range);\n"
+"    float sr = 0.0f, sg = 0.0f, sb = 0.0f, cnt = 0.0f;\n"
+"    for (int oy = 0; oy < 2; ++oy) {\n"
+"        int y = dy0 + oy;\n"
+"        if (y >= height) continue;\n"
+"        for (int ox = 0; ox < 2; ++ox) {\n"
+"            int x = dx0 + ox;\n"
+"            if (x >= width) continue;\n"
+"            int off = (y * width + x) * bpp;\n"
+"            float c0 = (float)src_rgb[off];\n"
+"            float c1 = (float)src_rgb[off + 1];\n"
+"            float c2 = (float)src_rgb[off + 2];\n"
+"            float r = is_bgr ? c2 : c0;\n"
+"            float g = c1;\n"
+"            float b = is_bgr ? c0 : c2;\n"
+"            dy_p[y * dpitch + x] = to_u8(co.y_r * r + co.y_g * g + co.y_b * b + co.y_off);\n"
+"            sr += r; sg += g; sb += b; cnt += 1.0f;\n"
+"        }\n"
+"    }\n"
+"    float inv = 1.0f / cnt;\n"
+"    float ar = sr * inv, ag = sg * inv, ab = sb * inv;\n"
+"    duv_p[by * dpitch + bx * 2]     = to_u8(co.u_r * ar + co.u_g * ag + co.u_b * ab + 128.0f);\n"
+"    duv_p[by * dpitch + bx * 2 + 1] = to_u8(co.v_r * ar + co.v_g * ag + co.v_b * ab + 128.0f);\n"
+"}\n"
+"\n"
+"__global__ void phx_k_nv12_pack_pitch(\n"
+"    const unsigned char* __restrict__ src_nv12,\n"
+"    unsigned char* __restrict__ dy_p,\n"
+"    unsigned char* __restrict__ duv_p,\n"
+"    int dpitch, int width, int height\n"
+") {\n"
+"    int bx = blockIdx.x * blockDim.x + threadIdx.x;\n"
+"    int by = blockIdx.y * blockDim.y + threadIdx.y;\n"
+"    int dx0 = bx * 2, dy0 = by * 2;\n"
+"    if (dx0 >= width || dy0 >= height) return;\n"
+"    const unsigned char* src_uv = src_nv12 + width * height;\n"
+"    for (int oy = 0; oy < 2; ++oy) {\n"
+"        int y = dy0 + oy;\n"
+"        if (y >= height) continue;\n"
+"        for (int ox = 0; ox < 2; ++ox) {\n"
+"            int x = dx0 + ox;\n"
+"            if (x < width) dy_p[y * dpitch + x] = src_nv12[y * width + x];\n"
+"        }\n"
+"    }\n"
+"    duv_p[by * dpitch + bx * 2]     = src_uv[by * width + bx * 2];\n"
+"    duv_p[by * dpitch + bx * 2 + 1] = src_uv[by * width + bx * 2 + 1];\n"
+"}\n"
+"\n"
 "} // extern C\n";
 
 /* -------------------- Global Runtime State -------------------- */
@@ -604,6 +663,8 @@ typedef struct {
     CUfunction fn_nv12_noscale;
     CUfunction fn_h_nv12_scale;
     CUfunction fn_v_scale_nv12;
+    CUfunction fn_packed_rgb_to_nv12;
+    CUfunction fn_nv12_pack_pitch;
     CUdeviceptr scratch_dev;
     uint64_t    scratch_cap;
     PhxGpuInfo  info;
@@ -904,7 +965,9 @@ int32_t phx_gpu_init(int32_t device_id) {
         g_gpu.cuModuleGetFunction(&g_gpu.fn_yuv420_to_nv12, g_gpu.mod, "phx_k_yuv420_to_nv12") != CUDA_SUCCESS ||
         g_gpu.cuModuleGetFunction(&g_gpu.fn_nv12_noscale, g_gpu.mod, "phx_k_nv12_fused_noscale_nv12") != CUDA_SUCCESS ||
         g_gpu.cuModuleGetFunction(&g_gpu.fn_h_nv12_scale, g_gpu.mod, "phx_k_h_nv12_scale") != CUDA_SUCCESS ||
-        g_gpu.cuModuleGetFunction(&g_gpu.fn_v_scale_nv12, g_gpu.mod, "phx_k_v_scale_nv12") != CUDA_SUCCESS) {
+        g_gpu.cuModuleGetFunction(&g_gpu.fn_v_scale_nv12, g_gpu.mod, "phx_k_v_scale_nv12") != CUDA_SUCCESS ||
+        g_gpu.cuModuleGetFunction(&g_gpu.fn_packed_rgb_to_nv12, g_gpu.mod, "phx_k_packed_rgb_to_nv12") != CUDA_SUCCESS ||
+        g_gpu.cuModuleGetFunction(&g_gpu.fn_nv12_pack_pitch, g_gpu.mod, "phx_k_nv12_pack_pitch") != CUDA_SUCCESS) {
         gpu_set_err("cuModuleGetFunction failed for fused kernel");
         return PHX_PAL_ERR_IO;
     }
@@ -1318,6 +1381,43 @@ int32_t phx_gpu_exec_nv12_plan(
     unsigned int gh = ((unsigned int)((dst_h + 1) / 2) + by - 1u) / by;
     CUresult r = g_gpu.cuLaunchKernel(
         g_gpu.fn_v_scale_nv12, gw, gh, 1u, bx, by, 1u, 0u, g_gpu.stream, v_args, NULL
+    );
+    return (r == CUDA_SUCCESS) ? PHX_PAL_OK : PHX_PAL_ERR_IO;
+}
+
+int32_t phx_gpu_packed_rgb_to_nv12(
+    uint64_t src_rgb_dev, int32_t src_bpp, int32_t is_bgr,
+    int32_t out_matrix, int32_t out_range,
+    uint64_t dst_y_dev, uint64_t dst_uv_dev, int32_t dst_pitch,
+    int32_t width, int32_t height
+) {
+    if (!g_gpu.initialized && phx_gpu_init(0) != PHX_PAL_OK) return PHX_PAL_ERR_IO;
+    CUdeviceptr srgb = (CUdeviceptr)src_rgb_dev;
+    CUdeviceptr dy = (CUdeviceptr)dst_y_dev, duv = (CUdeviceptr)dst_uv_dev;
+    void* args[] = { &srgb, &src_bpp, &is_bgr, &out_matrix, &out_range, &dy, &duv, &dst_pitch, &width, &height };
+    const unsigned int bx = 16u, by = 16u;
+    unsigned int gw = ((unsigned int)((width + 1) / 2) + bx - 1u) / bx;
+    unsigned int gh = ((unsigned int)((height + 1) / 2) + by - 1u) / by;
+    CUresult r = g_gpu.cuLaunchKernel(
+        g_gpu.fn_packed_rgb_to_nv12, gw, gh, 1u, bx, by, 1u, 0u, g_gpu.stream, args, NULL
+    );
+    return (r == CUDA_SUCCESS) ? PHX_PAL_OK : PHX_PAL_ERR_IO;
+}
+
+int32_t phx_gpu_nv12_pack_pitch(
+    uint64_t src_nv12_dev,
+    uint64_t dst_y_dev, uint64_t dst_uv_dev, int32_t dst_pitch,
+    int32_t width, int32_t height
+) {
+    if (!g_gpu.initialized && phx_gpu_init(0) != PHX_PAL_OK) return PHX_PAL_ERR_IO;
+    CUdeviceptr snv = (CUdeviceptr)src_nv12_dev;
+    CUdeviceptr dy = (CUdeviceptr)dst_y_dev, duv = (CUdeviceptr)dst_uv_dev;
+    void* args[] = { &snv, &dy, &duv, &dst_pitch, &width, &height };
+    const unsigned int bx = 16u, by = 16u;
+    unsigned int gw = ((unsigned int)((width + 1) / 2) + bx - 1u) / bx;
+    unsigned int gh = ((unsigned int)((height + 1) / 2) + by - 1u) / by;
+    CUresult r = g_gpu.cuLaunchKernel(
+        g_gpu.fn_nv12_pack_pitch, gw, gh, 1u, bx, by, 1u, 0u, g_gpu.stream, args, NULL
     );
     return (r == CUDA_SUCCESS) ? PHX_PAL_OK : PHX_PAL_ERR_IO;
 }

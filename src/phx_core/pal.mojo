@@ -680,3 +680,57 @@ def pal_nvenc_encode_host_yuv420(
 def pal_nvenc_close(ctx: Int):
     if ctx != 0:
         external_call["phx_nvenc_close", NoneType](_optr(ctx))
+
+
+def pal_gpu_packed_rgb_to_nv12(
+    src_rgb_dev: UInt64, src_bpp: Int32, is_bgr: Int32,
+    out_matrix: Int32, out_range: Int32,
+    dst_y_dev: UInt64, dst_uv_dev: UInt64, dst_pitch: Int32,
+    width: Int32, height: Int32,
+) -> Int32:
+    return external_call["phx_gpu_packed_rgb_to_nv12", Int32](
+        src_rgb_dev, src_bpp, is_bgr, out_matrix, out_range,
+        dst_y_dev, dst_uv_dev, dst_pitch, width, height,
+    )
+
+
+def pal_gpu_nv12_pack_pitch(
+    src_nv12_dev: UInt64, dst_y_dev: UInt64, dst_uv_dev: UInt64,
+    dst_pitch: Int32, width: Int32, height: Int32,
+) -> Int32:
+    return external_call["phx_gpu_nv12_pack_pitch", Int32](
+        src_nv12_dev, dst_y_dev, dst_uv_dev, dst_pitch, width, height
+    )
+
+
+# ==================== Streaming Pipe Reader & Signal Control ====================
+
+
+def pal_install_signal_handlers():
+    external_call["phx_install_signal_handlers", NoneType]()
+
+
+def pal_signal_stop_requested() -> Int32:
+    return external_call["phx_signal_stop_requested", Int32]()
+
+
+def pal_signal_reset():
+    external_call["phx_signal_reset", NoneType]()
+
+
+def pal_stream_open_read(path: String) -> Int32:
+    var cpath = _alloc_cstr(path)
+    if cpath == 0:
+        return -1
+    var fd: Int32 = -1
+    var rc = external_call["phx_stream_open_read", Int32](_u8_in(cpath), Pointer(to=fd))
+    pal_free_aligned(cpath)
+    return fd if rc == PHX_PAL_OK else -1
+
+
+def pal_stream_read_exact(fd: Int32, dst_addr: Int, nbytes: Int64) -> Int64:
+    return external_call["phx_stream_read_exact", Int64](fd, _u8_out(dst_addr), nbytes)
+
+
+def pal_stream_close_read(fd: Int32):
+    external_call["phx_stream_close_read", NoneType](fd)

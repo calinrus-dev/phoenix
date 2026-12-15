@@ -155,6 +155,14 @@ PhxDLManagedTensorVersioned* phx_dlpack_export_plane(
 
 void phx_dlpack_consume_and_release(PhxDLManagedTensorVersioned* tensor);
 
+/* ---------- Streaming Pipe / Stdin Reader & Async-Signal-Safe Stop ---------- */
+void    phx_install_signal_handlers(void);
+int32_t phx_signal_stop_requested(void);
+void    phx_signal_reset(void);
+int32_t phx_stream_open_read(const char* path, int32_t* out_fd);
+int64_t phx_stream_read_exact(int32_t fd, uint8_t* dst, int64_t nbytes);
+void    phx_stream_close_read(int32_t fd);
+
 #ifdef __cplusplus
 }
 #endif

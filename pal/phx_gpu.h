@@ -117,6 +117,21 @@ int32_t phx_gpu_yuv420_to_nv12(
     int32_t width, int32_t height
 );
 
+/* Converts packed RGBA8/BGRA8/RGB24 VRAM buffer into semi-planar NV12 VRAM buffer (for HW record). */
+int32_t phx_gpu_packed_rgb_to_nv12(
+    uint64_t src_rgb_dev, int32_t src_bpp, int32_t is_bgr,
+    int32_t out_matrix, int32_t out_range,
+    uint64_t dst_y_dev, uint64_t dst_uv_dev, int32_t dst_pitch,
+    int32_t width, int32_t height
+);
+
+/* Copies tightly-packed NV12 VRAM buffer into pitched NV12 VRAM buffer (for direct NV12 -> NVENC). */
+int32_t phx_gpu_nv12_pack_pitch(
+    uint64_t src_nv12_dev,
+    uint64_t dst_y_dev, uint64_t dst_uv_dev, int32_t dst_pitch,
+    int32_t width, int32_t height
+);
+
 #ifdef __cplusplus
 }
 #endif

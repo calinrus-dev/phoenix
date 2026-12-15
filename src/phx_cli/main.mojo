@@ -10,6 +10,7 @@ from phx_cli.commands import (
     cmd_run_script,
 )
 from phx_cli.container_cmds import cmd_remux, cmd_validate
+from phx_cli.record_cmd import cmd_record
 from phx_cli.transcode_cmd import cmd_devices, cmd_transcode
 
 
@@ -24,6 +25,10 @@ def print_help():
     print(
         '  phoenix transcode <input> -o <output> [--vcodec av1|h264|h264_nvenc|hevc_nvenc]'
         ' [--acodec opus|flac|copy|none] [--preset N] [--crf N] [--bitrate 2000k] [--abitrate 128k] [-p "<expr>"] [--gpu] [-t N]'
+    )
+    print(
+        "  phoenix record [--input -|<pipe>] --width W --height H --fps FPS --pix-fmt rgba8|bgra8|rgb24|nv12"
+        " [--vcodec h264|av1|h264_nvenc|hevc_nvenc] [--gpu] [--hw] [--audio-in <pipe>] -o <out.mp4>"
     )
     print(
         '  phoenix run <input> -p "<expr>" [-o <output>] [--gpu] [--explain] [--dry-run] [--threads N]'
@@ -184,6 +189,116 @@ def _dispatch() raises:
             abitrate_spec,
             keyint,
             threads,
+            max_frames,
+        )
+        return
+
+    if cmd == "record":
+        var in_path = String("-")
+        var out_path = String("")
+        var width = 0
+        var height = 0
+        var fps_spec = String("30")
+        var pix_fmt = String("rgba8")
+        var vcodec = String("")
+        var use_gpu = False
+        var use_hw = False
+        var crf = 32
+        var bitrate_spec = String("4000k")
+        var preset = 8
+        var keyint = 0
+        var threads = 0
+        var audio_in_path = String("")
+        var audio_fmt = String("f32")
+        var audio_rate = 48000
+        var audio_ch = 2
+        var abitrate_spec = String("128k")
+        var max_frames = 0
+        var i = 2
+        while i < argc:
+            var a = String(args[i])
+            if (a == "-i" or a == "--input") and i + 1 < argc:
+                in_path = String(args[i + 1])
+                i += 2
+            elif (a == "-o" or a == "--output") and i + 1 < argc:
+                out_path = String(args[i + 1])
+                i += 2
+            elif (a == "-w" or a == "--width") and i + 1 < argc:
+                width = Int(String(args[i + 1]))
+                i += 2
+            elif (a == "-h" or a == "--height") and i + 1 < argc:
+                height = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--fps" and i + 1 < argc:
+                fps_spec = String(args[i + 1])
+                i += 2
+            elif a == "--pix-fmt" and i + 1 < argc:
+                pix_fmt = String(args[i + 1])
+                i += 2
+            elif a == "--vcodec" and i + 1 < argc:
+                vcodec = String(args[i + 1])
+                i += 2
+            elif a == "--gpu":
+                use_gpu = True
+                i += 1
+            elif a == "--hw":
+                use_hw = True
+                i += 1
+            elif a == "--crf" and i + 1 < argc:
+                crf = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--bitrate" and i + 1 < argc:
+                bitrate_spec = String(args[i + 1])
+                i += 2
+            elif a == "--preset" and i + 1 < argc:
+                preset = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--keyint" and i + 1 < argc:
+                keyint = Int(String(args[i + 1]))
+                i += 2
+            elif (a == "-t" or a == "--threads") and i + 1 < argc:
+                threads = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--audio-in" and i + 1 < argc:
+                audio_in_path = String(args[i + 1])
+                i += 2
+            elif a == "--audio-fmt" and i + 1 < argc:
+                audio_fmt = String(args[i + 1])
+                i += 2
+            elif a == "--audio-rate" and i + 1 < argc:
+                audio_rate = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--audio-ch" and i + 1 < argc:
+                audio_ch = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--abitrate" and i + 1 < argc:
+                abitrate_spec = String(args[i + 1])
+                i += 2
+            elif a == "--max-frames" and i + 1 < argc:
+                max_frames = Int(String(args[i + 1]))
+                i += 2
+            else:
+                raise Error("Unknown flag for phoenix record: " + a)
+        cmd_record(
+            in_path,
+            out_path,
+            width,
+            height,
+            fps_spec,
+            pix_fmt,
+            vcodec,
+            use_gpu,
+            use_hw,
+            crf,
+            bitrate_spec,
+            preset,
+            keyint,
+            threads,
+            audio_in_path,
+            audio_fmt,
+            audio_rate,
+            audio_ch,
+            abitrate_spec,
             max_frames,
         )
         return

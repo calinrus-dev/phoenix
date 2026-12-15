@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -264,6 +268,129 @@ def main() -> int:
             run_cmd([str(BIN), "transcode", str(opus_mp4), "-o", str(back_wav)])
             verify_ffmpeg_decodes_cleanly(back_wav)
             checked.append("WAV->Opus-MP4(dOps)->WAV(libopus)")
+
+        # 6) phoenix record: streaming raw frames from stdin / pipe -> Faststart MP4!
+        w_rec, h_rec = 160, 96
+        n_rec = 15
+        rgba_frame = bytearray(w_rec * h_rec * 4)
+        for y in range(h_rec):
+            for x in range(w_rec):
+                off = (y * w_rec + x) * 4
+                rgba_frame[off] = (x * 3) & 0xFF
+                rgba_frame[off + 1] = (y * 5) & 0xFF
+                rgba_frame[off + 2] = ((x + y) * 2) & 0xFF
+                rgba_frame[off + 3] = 255
+        rgba_bytes = bytes(rgba_frame)
+
+        # 6a) stdin RGBA8 + raw 44.1 kHz PCM F32 audio -> H.264 + Opus Faststart MP4
+        if codecs.get("openh264") and codecs.get("opus"):
+            pcm_path = td / "rec_audio_44k.f32"
+            n_aud = int(44100 * (n_rec / 30.0)) + 2048
+            pcm_buf = bytearray()
+            for i in range(n_aud):
+                s = 0.4 * math.sin(2.0 * math.pi * 440.0 * i / 44100.0)
+                pcm_buf.extend(struct.pack("<ff", s, -s))
+            pcm_path.write_bytes(pcm_buf)
+
+            rec_h264 = td / "recorded_rgba_h264_opus.mp4"
+            p = subprocess.run(
+                [
+                    str(BIN), "record", "--width", str(w_rec), "--height", str(h_rec),
+                    "--fps", "30", "--pix-fmt", "rgba8", "--vcodec", "h264", "--bitrate", "600k",
+                    "--audio-in", str(pcm_path), "--audio-fmt", "f32", "--audio-rate", "44100",
+                    "--audio-ch", "2", "-o", str(rec_h264),
+                ],
+                input=rgba_bytes * n_rec,
+                capture_output=True,
+                check=True,
+            )
+            out_txt = p.stdout.decode("utf-8", errors="replace")
+            assert "DONE record | rgba8->h264 mp4(faststart) tracks=2" in out_txt, out_txt
+            assert mp4_top_level_boxes(rec_h264).index("moov") < mp4_top_level_boxes(rec_h264).index("mdat")
+            run_cmd([str(BIN), "validate", str(rec_h264)])
+            info_rec = verify_ffmpeg_decodes_cleanly(rec_h264)
+            assert info_rec["streams"][0]["codec_name"] == "h264"
+            assert info_rec["streams"][1]["codec_name"] == "opus"
+            checked.append("record(stdin RGBA8+44.1kHz-F32->H.264+Opus Faststart)")
+
+        # 6b) stdin BGRA8 -> AV1 Faststart MP4
+        if codecs.get("svt_av1"):
+            rec_av1 = td / "recorded_bgra_av1.mp4"
+            p_av1 = subprocess.run(
+                [
+                    str(BIN), "record", "--width", str(w_rec), "--height", str(h_rec),
+                    "--fps", "30", "--pix-fmt", "bgra8", "--vcodec", "av1",
+                    "--preset", "10", "--crf", "32", "-o", str(rec_av1),
+                ],
+                input=rgba_bytes * 12,
+                capture_output=True,
+                check=True,
+            )
+            out_av1 = p_av1.stdout.decode("utf-8", errors="replace")
+            assert "DONE record | bgra8->av1 mp4(faststart)" in out_av1, out_av1
+            assert mp4_top_level_boxes(rec_av1).index("moov") < mp4_top_level_boxes(rec_av1).index("mdat")
+            run_cmd([str(BIN), "validate", str(rec_av1)])
+            info_rav1 = verify_ffmpeg_decodes_cleanly(rec_av1)
+            assert info_rav1["streams"][0]["codec_name"] == "av1"
+            checked.append("record(stdin BGRA8->AV1 Faststart)")
+
+        # 6c) stdin NV12 + RGB24 -> RTX GPU/NVENC HW Faststart MP4
+        if codecs.get("nvenc"):
+            nv12_frame = bytes([128] * (w_rec * h_rec) + [128] * (w_rec * h_rec // 2))
+            rec_nv = td / "recorded_nv12_nvenc.mp4"
+            p_nv = subprocess.run(
+                [
+                    str(BIN), "record", "--width", str(w_rec), "--height", str(h_rec),
+                    "--fps", "30", "--pix-fmt", "nv12", "--hw", "--gpu",
+                    "--bitrate", "1200k", "-o", str(rec_nv),
+                ],
+                input=nv12_frame * 12,
+                capture_output=True,
+                check=True,
+            )
+            out_nv = p_nv.stdout.decode("utf-8", errors="replace")
+            assert "gpu_ingest=yes" in out_nv and "h264_nvenc" in out_nv, out_nv
+            assert mp4_top_level_boxes(rec_nv).index("moov") < mp4_top_level_boxes(rec_nv).index("mdat")
+            run_cmd([str(BIN), "validate", str(rec_nv)])
+            verify_ffmpeg_decodes_cleanly(rec_nv)
+            checked.append("record(stdin NV12->RTX GPU+NVENC Faststart)")
+
+        # 6d) Live SIGTERM mid-stream graceful shutdown -> valid non-corrupt Faststart MP4!
+        if codecs.get("openh264") or codecs.get("nvenc"):
+            rec_sig = td / "recorded_sigterm.mp4"
+            vc_sig = "h264" if codecs.get("openh264") else "h264_nvenc"
+            proc = subprocess.Popen(
+                [
+                    str(BIN), "record", "--width", str(w_rec), "--height", str(h_rec),
+                    "--fps", "30", "--pix-fmt", "rgba8", "--vcodec", vc_sig,
+                    "--bitrate", "600k", "-o", str(rec_sig),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            assert proc.stdin is not None
+            try:
+                for _ in range(18):
+                    proc.stdin.write(rgba_bytes)
+                    proc.stdin.flush()
+                    time.sleep(0.01)
+                proc.send_signal(signal.SIGTERM)
+                time.sleep(0.05)
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            except BrokenPipeError:
+                pass
+            stdout_sig, stderr_sig = proc.communicate(timeout=15)
+            sig_txt = stdout_sig.decode("utf-8", errors="replace")
+            assert proc.returncode == 0, f"SIGTERM record failed rc={proc.returncode}: {stderr_sig.decode()}"
+            assert "DONE record |" in sig_txt, sig_txt
+            assert mp4_top_level_boxes(rec_sig).index("moov") < mp4_top_level_boxes(rec_sig).index("mdat")
+            run_cmd([str(BIN), "validate", str(rec_sig)])
+            verify_ffmpeg_decodes_cleanly(rec_sig)
+            checked.append("record(live SIGTERM->clean Faststart MP4)")
 
     print("PASS test_interop | verified with ffmpeg -v error:", ", ".join(checked))
     return 0

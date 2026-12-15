@@ -167,11 +167,29 @@ static void test_async_stage_queue_and_thread(void) {
     assert(sum == (uint64_t)200u * 201u / 2u);
 }
 
+static void test_stream_reader_and_signal(void) {
+    phx_signal_reset();
+    assert(phx_signal_stop_requested() == 0);
+    int fds[2];
+    assert(pipe(fds) == 0);
+    const char payload[13] = "PHOENIXPIPE!";
+    assert(write(fds[1], payload, 5) == 5);
+    assert(write(fds[1], payload + 5, 7) == 7);
+    close(fds[1]);
+    uint8_t buf[16];
+    int64_t got = phx_stream_read_exact((int32_t)fds[0], buf, 12);
+    assert(got == 12);
+    assert(memcmp(buf, payload, 12) == 0);
+    assert(phx_stream_read_exact((int32_t)fds[0], buf, 4) == 0); /* clean EOF */
+    phx_stream_close_read((int32_t)fds[0]);
+}
+
 int main(void) {
     test_pool_and_recursion();
     test_cow_buffer_and_dlpack();
     test_file_io_and_empty_guard();
     test_async_stage_queue_and_thread();
-    printf("PASS pal_test | pool, async stage queue, CoW buffer, DLPack v1.0, mmap/buffered writer\n");
+    test_stream_reader_and_signal();
+    printf("PASS pal_test | pool, async stage queue, CoW buffer, DLPack v1.0, mmap/stream/buffered writer\n");
     return 0;
 }

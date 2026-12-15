@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -856,5 +857,89 @@ PhxDLManagedTensorVersioned* phx_dlpack_export_plane(
 void phx_dlpack_consume_and_release(PhxDLManagedTensorVersioned* tensor) {
     if (tensor != NULL && tensor->deleter != NULL) {
         tensor->deleter(tensor);
+    }
+}
+
+/* ---------- Streaming Pipe / Stdin Reader & Async-Signal-Safe Stop ---------- */
+
+static volatile sig_atomic_t g_phx_stop_requested = 0;
+
+static void phx_sig_handler(int sig) {
+    (void)sig;
+    g_phx_stop_requested = 1;
+}
+
+void phx_install_signal_handlers(void) {
+    g_phx_stop_requested = 0;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = phx_sig_handler;
+    sigemptyset(&sa.sa_mask);
+    /* Deliberately omit SA_RESTART so blocking read() returns EINTR immediately on SIGINT/SIGTERM. */
+    sa.sa_flags = 0;
+    (void)sigaction(SIGINT, &sa, NULL);
+    (void)sigaction(SIGTERM, &sa, NULL);
+    (void)signal(SIGPIPE, SIG_IGN);
+}
+
+int32_t phx_signal_stop_requested(void) {
+    return g_phx_stop_requested ? 1 : 0;
+}
+
+void phx_signal_reset(void) {
+    g_phx_stop_requested = 0;
+}
+
+int32_t phx_stream_open_read(const char* path, int32_t* out_fd) {
+    if (out_fd == NULL) {
+        return PHX_PAL_ERR_INVALID;
+    }
+    *out_fd = -1;
+    if (path == NULL || path[0] == '\0' || (path[0] == '-' && path[1] == '\0')) {
+        *out_fd = STDIN_FILENO;
+        return PHX_PAL_OK;
+    }
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return PHX_PAL_ERR_IO;
+    }
+    *out_fd = (int32_t)fd;
+    return PHX_PAL_OK;
+}
+
+int64_t phx_stream_read_exact(int32_t fd, uint8_t* dst, int64_t nbytes) {
+    if (fd < 0 || dst == NULL || nbytes < 0) {
+        return -1;
+    }
+    int64_t got = 0;
+    while (got < nbytes) {
+        if (g_phx_stop_requested) {
+            return (got == 0) ? -2 : got;
+        }
+        size_t chunk = (size_t)(nbytes - got);
+        if (chunk > (size_t)(16 * 1024 * 1024)) {
+            chunk = (size_t)(16 * 1024 * 1024);
+        }
+        ssize_t n = read((int)fd, dst + got, chunk);
+        if (n > 0) {
+            got += (int64_t)n;
+        } else if (n == 0) {
+            return got; /* EOF */
+        } else {
+            if (errno == EINTR) {
+                if (g_phx_stop_requested) {
+                    return -2;
+                }
+                continue;
+            }
+            return -1;
+        }
+    }
+    return got;
+}
+
+void phx_stream_close_read(int32_t fd) {
+    if (fd > 2) {
+        close((int)fd);
     }
 }
