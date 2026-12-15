@@ -128,10 +128,12 @@ def main() raises:
 
 ZERO_HEAP_RT_OBJ_MOJO = """
 from phx_audio import (
-    AudioArena, AudioClipDesc, AudioCmd, AudioEngine,
-    BiquadCoeffs, CMD_VOICE_PLAY_CLIP, ConstantPowerPanner,
-    DistanceOcclusionFilter, FusedAudioPlan, PolyphaseResampler,
-    TruePeakLimiter, decode_wav_memory_to_f32, encode_wav_f32_to_memory,
+    AdaaSaturator, AudioArena, AudioClipDesc, AudioCmd, AudioEngine, AudioEvent,
+    AudioGraph, BiquadCoeffs, CMD_VOICE_PLAY_CLIP, ConstantPowerPanner, CytomicSvf,
+    DistanceOcclusionFilter, EDGE_AUDIO, EventBlockBuffer, FdnReverb, FusedAudioPlan,
+    MusicalClock, NODE_INPUT, NODE_MIX_SUM, NODE_OUTPUT, PartitionedConvolver,
+    PolySynthSimd8, PolyphaseResampler, Radix2Fft, StereoChorusFlanger,
+    TruePeakLimiter, VcaDynamics, decode_wav_memory_to_f32, encode_wav_f32_to_memory,
     execute_fused_audio_f32, measure_true_peak_dbtp,
 )
 
@@ -162,6 +164,47 @@ def phx_freestanding_rt_step(arena_addr: Int, arena_cap: Int, in_addr: Int, out_
     _ = measure_true_peak_dbtp(out_addr, 64, 2)
     _ = encode_wav_f32_to_memory(out_addr, 16, 2, 48000, 16, in_addr, 256)
     _ = decode_wav_memory_to_f32(in_addr, 256, out_addr, 64)
+    # Phase B freestanding DAW / Studio DSP / Synth / FFT / Convolver / FDN / PDC DAG
+    var clk = MusicalClock(48000, 120.0)
+    clk.playing = True
+    _ = clk.advance_block(128)
+    var evs = EventBlockBuffer()
+    _ = evs.init_in_arena(arena, 32)
+    _ = evs.push(AudioEvent.note_on(0, 0, 60, Float32(0.8)))
+    var synth = PolySynthSimd8()
+    _ = synth.init_in_arena(arena, 48000.0)
+    synth.render_planar_stereo(in_addr, out_addr, 64, evs, False)
+    var svf = CytomicSvf(48000.0)
+    svf.process_planar_stereo(in_addr, out_addr, 64)
+    var dyn = VcaDynamics(48000.0)
+    dyn.process_planar_stereo(in_addr, out_addr, 64)
+    var sat = AdaaSaturator(4.0)
+    sat.process_planar_stereo(in_addr, out_addr, 64)
+    var ch = StereoChorusFlanger()
+    _ = ch.init_in_arena(arena, 48000.0)
+    ch.process_planar_stereo(in_addr, out_addr, 64)
+    var rev = FdnReverb()
+    _ = rev.init_in_arena(arena, 48000, 8)
+    rev.process_planar_stereo(in_addr, out_addr, 64)
+    var fft = Radix2Fft()
+    _ = fft.init_in_arena(arena, 256)
+    _ = fft.forward_complex_inplace(in_addr, out_addr)
+    var conv = PartitionedConvolver()
+    _ = conv.init_in_arena(arena, 64, 512, True)
+    _ = conv.load_ir(in_addr, 512)
+    _ = conv.process_mono(in_addr, out_addr, 64)
+    var g = AudioGraph()
+    _ = g.init_in_arena(arena, 48000, 64, 128)
+    var ni = g.add_node(NODE_INPUT)
+    var nd = g.add_delay_node(arena, 19)
+    var nm = g.add_node(NODE_MIX_SUM)
+    var no = g.add_node(NODE_OUTPUT)
+    _ = g.connect(ni, nd, EDGE_AUDIO, Float32(0.5))
+    _ = g.connect(ni, nm, EDGE_AUDIO, Float32(0.5))
+    _ = g.connect(nd, nm, EDGE_AUDIO, Float32(1.0))
+    _ = g.connect(nm, no, EDGE_AUDIO, Float32(1.0))
+    _ = g.compile_and_swap()
+    _ = g.process_block_planar(in_addr, out_addr, in_addr, out_addr, 64)
     return rc
 """
 
