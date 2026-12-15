@@ -26,6 +26,7 @@ from phx_dsp import (
     GpuPipelineRunner,
     execute_fused_audio_f32,
     execute_fused_yuv420_pipeline,
+    generate_mipchain_rgba8,
     probe_gpu_device,
     yuv420p_to_rgb24_fast,
     yuv_to_rgb_f64_ref,
@@ -275,14 +276,75 @@ def test_gpu_fused_accuracy_and_dlpack() raises -> String:
     return "GPU=" + ginfo.name + "(MAE_rgb=" + String(mae) + ",MAE_y=" + String(y_mae) + ",kDLCUDA=ok)"
 
 
+def test_mipgen_linear_energy_and_normal_renorm() raises:
+    """Verifies linear-space sRGB energy conservation, normal-map unit length, and 1T==MT determinism."""
+    var w = 64
+    var h = 64
+    # 1. Black/White 1px checkerboard: true linear average == 0.500 (sRGB ~188),
+    # whereas naive gamma-space filtering collapses to 128 (0.216 linear, -57% energy loss!).
+    var chk = List[UInt8](length=w * h * 4, fill=0)
+    for y in range(h):
+        for x in range(w):
+            var off = (y * w + x) * 4
+            var v: UInt8 = 255 if ((x + y) & 1) == 0 else 0
+            chk[off] = v
+            chk[off + 1] = v
+            chk[off + 2] = v
+            chk[off + 3] = 255
+
+    var mc_1t = generate_mipchain_rgba8(
+        Int(chk.unsafe_ptr()), w, h, FILTER_LANCZOS3, srgb=True, normal_map=False, threads=1
+    )
+    var mc_mt = generate_mipchain_rgba8(
+        Int(chk.unsafe_ptr()), w, h, FILTER_LANCZOS3, srgb=True, normal_map=False, threads=0
+    )
+    keep(chk)
+    assert_equal(len(mc_1t.levels), 7)  # 64, 32, 16, 8, 4, 2, 1
+    assert_almost_equal(mc_1t.base_mean_linear, 0.5, atol=0.005)
+    assert_almost_equal(mc_1t.tail_mean_linear, 0.5, atol=0.015)
+    # 1x1 tail sRGB pixel must be ~188 (not 128!)
+    var p1 = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=mc_1t.levels[6].data_addr())
+    assert_true(Int(p1[unsafe_offset=0]) >= 184 and Int(p1[unsafe_offset=0]) <= 192)
+    # 1T vs MT bit-exact determinism across mip1 (32x32)
+    var m1_a = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=mc_1t.levels[1].data_addr())
+    var m1_b = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=mc_mt.levels[1].data_addr())
+    for i in range(32 * 32 * 4):
+        assert_equal(Int(m1_a[unsafe_offset=i]), Int(m1_b[unsafe_offset=i]))
+    keep(mc_1t)
+    keep(mc_mt)
+
+    # 2. Normal-map renormalization test: opposing +/-45 deg normals on checkerboard tiles
+    # average to (0, 0, 0.707) before renormalization, MUST become (0, 0, 1.0) -> (128, 128, 255)!
+    var nrm = List[UInt8](length=w * h * 4, fill=0)
+    for y in range(h):
+        for x in range(w):
+            var off = (y * w + x) * 4
+            var left = ((x + y) & 1) == 0
+            # (+/-0.7071, 0, 0.7071) encoded into [0..255]
+            nrm[off] = 218 if left else 37
+            nrm[off + 1] = 128
+            nrm[off + 2] = 218
+            nrm[off + 3] = 255
+    var nm_chain = generate_mipchain_rgba8(
+        Int(nrm.unsafe_ptr()), w, h, FILTER_LANCZOS3, srgb=False, normal_map=True, threads=0
+    )
+    keep(nrm)
+    assert_true(nm_chain.max_normal_len_err < 0.025)
+    var tail_n = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=nm_chain.levels[6].data_addr())
+    assert_true(Int(tail_n[unsafe_offset=0]) >= 125 and Int(tail_n[unsafe_offset=0]) <= 130)
+    assert_true(Int(tail_n[unsafe_offset=2]) >= 253)  # Z renormalized back to +1.0 (255)!
+    keep(nm_chain)
+
+
 def main() raises:
     test_int16_yuv_rgb_no_overflow_corners()
     test_fused_video_determinism_1t_vs_mt()
     test_audio_bs1770_lufs_calibration()
+    test_mipgen_linear_energy_and_normal_renorm()
     var gpu_note = test_gpu_fused_accuracy_and_dlpack()
     pal_gpu_shutdown()
     pal_pool_shutdown()
     print(
-        "PASS test_dsp | Int16 [0..255]^3 zero-overflow (MAE<=1), fused Lanczos3 1T==MT bit-exact, BS.1770-4 LUFS, "
+        "PASS test_dsp | Int16 [0..255]^3 zero-overflow (MAE<=1), fused Lanczos3 1T==MT bit-exact, BS.1770-4 LUFS, linear Lanczos3 mipgen+normal-renorm, "
         + gpu_note
     )

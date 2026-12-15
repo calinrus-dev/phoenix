@@ -32,6 +32,15 @@ from .gpu_pipeline import (
     gpu_sync_stream,
     probe_gpu_device,
 )
+from .mipgen import (
+    MIP_FLAG_NORMAL_MAP,
+    MIP_FLAG_PREMULT_ALPHA,
+    MIP_FLAG_SRGB,
+    MipChain,
+    generate_mipchain_rgba8,
+    linear_to_srgb_u8,
+    srgb_u8_to_linear,
+)
 from .raw_ingest import (
     gpu_nv12_pack_pitch,
     gpu_packed_rgb_to_nv12,

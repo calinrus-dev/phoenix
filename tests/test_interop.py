@@ -392,6 +392,46 @@ def main() -> int:
             verify_ffmpeg_decodes_cleanly(rec_sig)
             checked.append("record(live SIGTERM->clean Faststart MP4)")
 
+        # 7) phoenix mipgen: real ffmpeg-compressed PNG -> linear Lanczos3 mipchain (PNG + .phxmip) + normal-map!
+        src_png = td / "tex_256.png"
+        run_cmd([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=256x256:duration=0.1",
+            "-frames:v", "1", "-pix_fmt", "rgba", str(src_png),
+        ])
+        mip_prefix = td / "tex_out"
+        rm = run_cmd([
+            str(BIN), "mipgen", str(src_png), "-o", str(mip_prefix),
+            "--format", "both", "--filter", "lanczos3",
+        ])
+        assert "DONE mipgen | 256x256 levels=9 mode=srgb->linear filter=lanczos3" in rm.stdout, rm.stdout
+        assert (td / "tex_out.phxmip").exists()
+        assert (td / "tex_out.phxmip").read_bytes()[:4] == b"PHXM"
+        for lvl, dim in ((0, 256), (1, 128), (4, 16), (8, 1)):
+            mp = td / f"tex_out_mip{lvl}.png"
+            assert mp.exists(), f"Missing mip {lvl}"
+            info_m = verify_ffmpeg_decodes_cleanly(mp)
+            assert info_m["streams"][0]["width"] == dim and info_m["streams"][0]["height"] == dim
+
+        # 7b) Normal-map mode on raw RGBA8 input
+        raw_nrm = td / "nrm_64.raw"
+        nrm_px = bytearray(64 * 64 * 4)
+        for y in range(64):
+            for x in range(64):
+                off = (y * 64 + x) * 4
+                nrm_px[off] = 218 if ((x + y) & 1) == 0 else 37
+                nrm_px[off + 1] = 128
+                nrm_px[off + 2] = 218
+                nrm_px[off + 3] = 255
+        raw_nrm.write_bytes(nrm_px)
+        rn = run_cmd([
+            str(BIN), "mipgen", str(raw_nrm), "--size", "64x64",
+            "-o", str(td / "nrm_out.phxmip"), "--format", "both", "--normal-map",
+        ])
+        assert "mode=normal-map" in rn.stdout and "max_normal_len_err=" in rn.stdout, rn.stdout
+        verify_ffmpeg_decodes_cleanly(td / "nrm_out_mip6.png")
+        checked.append("mipgen(ffmpeg-PNG->sRGB-linear Lanczos3 9-level PNG+.phxmip + normal-map)")
+
     print("PASS test_interop | verified with ffmpeg -v error:", ", ".join(checked))
     return 0
 

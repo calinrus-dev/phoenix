@@ -21,7 +21,9 @@ from phx_io import (
     Y4mReader,
     Y4mWriter,
     probe_mp4_buffer,
+    read_png_rgba8,
     write_mkv_file,
+    write_png_rgba8,
     write_wav_file,
 )
 
@@ -256,6 +258,30 @@ def test_mkv_roundtrip() raises:
     assert_equal(Int(dm.tracks[ai].samples[0].pts_ms), 20)
 
 
+def test_png_rgba8_roundtrip() raises:
+    var w = 64
+    var h = 48
+    var src = BufferRef(w * h * 4)
+    var sp = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=src.data_addr())
+    for y in range(h):
+        for x in range(w):
+            var off = (y * w + x) * 4
+            sp[unsafe_offset=off] = UInt8((x * 4) & 0xFF)
+            sp[unsafe_offset=off + 1] = UInt8((y * 5) & 0xFF)
+            sp[unsafe_offset=off + 2] = UInt8(((x ^ y) * 3) & 0xFF)
+            sp[unsafe_offset=off + 3] = UInt8(255 - ((x + y) & 0x7F))
+    var path = "/tmp/phx_test_roundtrip.png"
+    write_png_rgba8(path, w, h, src.data_addr())
+    var img = read_png_rgba8(path)
+    assert_equal(img.width, w)
+    assert_equal(img.height, h)
+    var dp = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=img.data_addr())
+    for i in range(w * h * 4):
+        assert_equal(Int(sp[unsafe_offset=i]), Int(dp[unsafe_offset=i]))
+    keep(src)
+    keep(img)
+
+
 def main() raises:
     test_bitstream_primitives()
     test_y4m_roundtrip()
@@ -263,4 +289,5 @@ def main() raises:
     test_ivf_roundtrip()
     test_mp4_probe_synthetic()
     test_mkv_roundtrip()
-    print("PASS test_io | BitReader/Writer, Y4M zero-copy, WAV PCM/F32, IVF, ISOBMFF/MP4, Matroska/WebM EBML")
+    test_png_rgba8_roundtrip()
+    print("PASS test_io | BitReader/Writer, Y4M zero-copy, WAV PCM/F32, IVF, ISOBMFF/MP4, Matroska/WebM EBML, PNG RGBA8")

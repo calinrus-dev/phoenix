@@ -10,6 +10,7 @@ from phx_cli.commands import (
     cmd_run_script,
 )
 from phx_cli.container_cmds import cmd_remux, cmd_validate
+from phx_cli.mipgen_cmd import cmd_mipgen
 from phx_cli.record_cmd import cmd_record
 from phx_cli.transcode_cmd import cmd_devices, cmd_transcode
 
@@ -29,6 +30,10 @@ def print_help():
     print(
         "  phoenix record [--input -|<pipe>] --width W --height H --fps FPS --pix-fmt rgba8|bgra8|rgb24|nv12"
         " [--vcodec h264|av1|h264_nvenc|hevc_nvenc] [--gpu] [--hw] [--audio-in <pipe>] -o <out.mp4>"
+    )
+    print(
+        "  phoenix mipgen <input.png|raw> -o <prefix|out.phxmip> [--format png|phxmip|both]"
+        " [--filter lanczos3|bilinear] [--normal-map] [--premultiply-alpha] [--levels N] [--size WxH] [-t N]"
     )
     print(
         '  phoenix run <input> -p "<expr>" [-o <output>] [--gpu] [--explain] [--dry-run] [--threads N]'
@@ -300,6 +305,65 @@ def _dispatch() raises:
             audio_ch,
             abitrate_spec,
             max_frames,
+        )
+        return
+
+    if cmd == "mipgen":
+        if argc < 3:
+            raise Error("phoenix mipgen requires an input PNG/raw path and -o <output>")
+        var in_path = String(args[2])
+        var out_spec = String("")
+        var size_spec = String("")
+        var out_fmt = String("")
+        var filter_name = String("lanczos3")
+        var normal_map = False
+        var linear_input = False
+        var premult = False
+        var max_levels = 0
+        var threads = 0
+        var i = 3
+        while i < argc:
+            var a = String(args[i])
+            if (a == "-o" or a == "--output") and i + 1 < argc:
+                out_spec = String(args[i + 1])
+                i += 2
+            elif a == "--size" and i + 1 < argc:
+                size_spec = String(args[i + 1])
+                i += 2
+            elif a == "--format" and i + 1 < argc:
+                out_fmt = String(args[i + 1])
+                i += 2
+            elif a == "--filter" and i + 1 < argc:
+                filter_name = String(args[i + 1])
+                i += 2
+            elif a == "--normal-map":
+                normal_map = True
+                i += 1
+            elif a == "--linear-input":
+                linear_input = True
+                i += 1
+            elif a == "--premultiply-alpha":
+                premult = True
+                i += 1
+            elif a == "--levels" and i + 1 < argc:
+                max_levels = Int(String(args[i + 1]))
+                i += 2
+            elif (a == "-t" or a == "--threads") and i + 1 < argc:
+                threads = Int(String(args[i + 1]))
+                i += 2
+            else:
+                raise Error("Unknown flag for phoenix mipgen: " + a)
+        cmd_mipgen(
+            in_path,
+            out_spec,
+            size_spec,
+            out_fmt,
+            filter_name,
+            normal_map,
+            linear_input,
+            premult,
+            max_levels,
+            threads,
         )
         return
 
