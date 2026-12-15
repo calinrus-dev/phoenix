@@ -133,7 +133,7 @@ def build_pal() -> Path:
         if src.name == "phx_codecs.c":
             cmd.extend(codec_cf)
         cmd.extend(["-c", str(src), "-o", str(obj)])
-        _run(cmd)
+        _run(cmd, env=_mojo_env())
         objs.append(str(obj))
 
     _run([ar, "rcs", str(PAL_LIB), *objs])
@@ -166,7 +166,7 @@ def test_pal() -> None:
         "-ldl",
         *codec_ld,
     ]
-    _run(cmd)
+    _run(cmd, env=_mojo_env())
     env = os.environ.copy()
     env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
     env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"
