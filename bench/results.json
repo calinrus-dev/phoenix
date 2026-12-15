@@ -8,47 +8,47 @@
     "bench1_yuv2rgb_1080p_30f": {
       "1T": {
         "phoenix": {
-          "median_ms": 119.3441039940808,
-          "min_ms": 115.45268599729752,
-          "max_ms": 148.97881999786478,
-          "rss_kb": 108710
+          "median_ms": 142.52610399853438,
+          "min_ms": 142.43997501034755,
+          "max_ms": 147.28201199613977,
+          "rss_kb": 109222
         },
         "ffmpeg_swscale": {
-          "median_ms": 315.7232590019703,
-          "min_ms": 248.52390900196042,
-          "max_ms": 321.11036000424065,
-          "rss_kb": 112694
+          "median_ms": 258.76932400569785,
+          "min_ms": 252.90055701043457,
+          "max_ms": 317.55131798854563,
+          "rss_kb": 111050
         },
         "ffmpeg_zscale": {
-          "median_ms": 305.4045520038926,
-          "min_ms": 257.8189220002969,
-          "max_ms": 368.1491099996492,
-          "rss_kb": 126788
+          "median_ms": 218.14791799988598,
+          "min_ms": 211.54669599491172,
+          "max_ms": 226.73082200344652,
+          "rss_kb": 116150
         },
-        "speedup_vs_swscale": 2.645486860562709,
-        "speedup_vs_zscale": 2.559025052624636
+        "speedup_vs_swscale": 1.8155924896983,
+        "speedup_vs_zscale": 1.5305822012936607
       },
       "MT": {
         "phoenix": {
-          "median_ms": 217.56462399935117,
-          "min_ms": 118.34422899846686,
-          "max_ms": 250.38089900044724,
-          "rss_kb": 107602
+          "median_ms": 115.84671000309754,
+          "min_ms": 84.78697499958798,
+          "max_ms": 168.97597900242545,
+          "rss_kb": 107944
         },
         "ffmpeg_swscale": {
-          "median_ms": 193.9051789959194,
-          "min_ms": 178.0735329957679,
-          "max_ms": 240.97014899598435,
-          "rss_kb": 233858
+          "median_ms": 154.18416701140814,
+          "min_ms": 138.39140899654012,
+          "max_ms": 167.65967100218404,
+          "rss_kb": 235664
         },
         "ffmpeg_zscale": {
-          "median_ms": 190.35030199302128,
-          "min_ms": 186.95731499610702,
-          "max_ms": 218.68738500052132,
-          "rss_kb": 242490
+          "median_ms": 138.8906039937865,
+          "min_ms": 130.77683000301477,
+          "max_ms": 145.54395400045905,
+          "rss_kb": 247686
         },
-        "speedup_vs_swscale": 0.8912532535459334,
-        "speedup_vs_zscale": 0.8749138462583372
+        "speedup_vs_swscale": 1.3309326350941302,
+        "speedup_vs_zscale": 1.1989171206508393
       },
       "accuracy": {
         "vs_swscale": {
@@ -66,47 +66,47 @@
     "bench2_fused_video_1080p_60f": {
       "1T": {
         "phoenix": {
-          "median_ms": 447.15848899795674,
-          "min_ms": 443.96905499888817,
-          "max_ms": 451.0602239970467,
-          "rss_kb": 381980
+          "median_ms": 432.9295369971078,
+          "min_ms": 430.9668310015695,
+          "max_ms": 438.0860660021426,
+          "rss_kb": 381964
         },
         "ffmpeg_swscale_lutrgb": {
-          "median_ms": 474.1940460007754,
-          "min_ms": 463.84262200444937,
-          "max_ms": 481.7505059982068,
-          "rss_kb": 381980
+          "median_ms": 407.96944800240453,
+          "min_ms": 404.5210660115117,
+          "max_ms": 411.90893499879166,
+          "rss_kb": 381964
         },
         "ffmpeg_zscale_lutrgb": {
-          "median_ms": 521.4556999999331,
-          "min_ms": 518.5083239994128,
-          "max_ms": 523.4180899933563,
-          "rss_kb": 381980
+          "median_ms": 422.605815998395,
+          "min_ms": 419.9777220055694,
+          "max_ms": 424.7901279886719,
+          "rss_kb": 381964
         },
-        "speedup_vs_swscale": 1.060460793360768,
-        "speedup_vs_zscale": 1.166154088158921
+        "speedup_vs_swscale": 0.9423460705226264,
+        "speedup_vs_zscale": 0.9761538076835312
       },
       "MT": {
         "phoenix": {
-          "median_ms": 283.5446780009079,
-          "min_ms": 230.5128789957962,
-          "max_ms": 315.06910800089827,
-          "rss_kb": 381980
+          "median_ms": 248.53194599563722,
+          "min_ms": 226.9935259973863,
+          "max_ms": 273.33182700385805,
+          "rss_kb": 381964
         },
         "ffmpeg_swscale_lutrgb": {
-          "median_ms": 258.6710700052208,
-          "min_ms": 189.7324599995045,
-          "max_ms": 282.5373360028607,
-          "rss_kb": 381980
+          "median_ms": 232.31719799514394,
+          "min_ms": 153.3135360077722,
+          "max_ms": 249.92931701126508,
+          "rss_kb": 381964
         },
         "ffmpeg_zscale_lutrgb": {
-          "median_ms": 334.6709359975648,
-          "min_ms": 318.57837400457356,
-          "max_ms": 393.9925439990475,
-          "rss_kb": 381980
+          "median_ms": 260.41991901001893,
+          "min_ms": 241.89194099744782,
+          "max_ms": 293.8206630060449,
+          "rss_kb": 381964
         },
-        "speedup_vs_swscale": 0.9122762304302272,
-        "speedup_vs_zscale": 1.1803111183645394
+        "speedup_vs_swscale": 0.9347578922478726,
+        "speedup_vs_zscale": 1.0478327764535766
       },
       "accuracy": {
         "vs_swscale_lutrgb": {
@@ -124,33 +124,33 @@
     "bench2b_fused_grade_1080p_60f": {
       "1T": {
         "phoenix": {
-          "median_ms": 364.1246820043307,
-          "min_ms": 357.63566300011007,
-          "max_ms": 382.76374899578514,
-          "rss_kb": 381980
+          "median_ms": 327.7683760097716,
+          "min_ms": 326.7629960027989,
+          "max_ms": 333.42696400359273,
+          "rss_kb": 381964
         },
         "ffmpeg_zscale_lutrgb": {
-          "median_ms": 469.6025919984095,
-          "min_ms": 425.19013400305994,
-          "max_ms": 481.28719599480974,
-          "rss_kb": 381980
+          "median_ms": 372.35285399947315,
+          "min_ms": 370.9690160030732,
+          "max_ms": 376.4116450038273,
+          "rss_kb": 381964
         },
-        "speedup_vs_zscale": 1.2896752546778039
+        "speedup_vs_zscale": 1.1360243429597137
       },
       "MT": {
         "phoenix": {
-          "median_ms": 190.81967899546726,
-          "min_ms": 176.64984599832678,
-          "max_ms": 205.23503599542892,
-          "rss_kb": 381980
+          "median_ms": 175.99312000675127,
+          "min_ms": 121.93119399307761,
+          "max_ms": 212.1720099967206,
+          "rss_kb": 381964
         },
         "ffmpeg_zscale_lutrgb": {
-          "median_ms": 327.7709469984984,
-          "min_ms": 309.4002139987424,
-          "max_ms": 372.3577530035982,
-          "rss_kb": 381980
+          "median_ms": 285.0554269971326,
+          "min_ms": 252.56382900988683,
+          "max_ms": 332.60302599228453,
+          "rss_kb": 381964
         },
-        "speedup_vs_zscale": 1.7176999181844568
+        "speedup_vs_zscale": 1.6196964232817601
       },
       "accuracy": {
         "max_abs_err": 28,
@@ -160,105 +160,138 @@
     },
     "bench3_fused_audio_300s": {
       "phoenix": {
-        "median_ms": 204.6811950058327,
-        "min_ms": 200.90902299853042,
-        "max_ms": 205.95707900065463,
-        "rss_kb": 381980
+        "median_ms": 204.18790899566375,
+        "min_ms": 200.82776100025512,
+        "max_ms": 210.38111799862236,
+        "rss_kb": 381964
       },
       "ffmpeg": {
-        "median_ms": 1363.1966160028242,
-        "min_ms": 1347.7428510013851,
-        "max_ms": 1374.4557659956627,
-        "rss_kb": 381980
+        "median_ms": 1367.7222529950086,
+        "min_ms": 1340.1411859958898,
+        "max_ms": 1376.9711450004252,
+        "rss_kb": 381964
       },
-      "speedup": 6.660097015575748,
-      "phoenix_x_realtime": 1465.694002770753,
-      "ffmpeg_x_realtime": 220.07096883768855,
+      "speedup": 6.698350846151494,
+      "phoenix_x_realtime": 1469.2348899384192,
+      "ffmpeg_x_realtime": 219.3427790935378,
       "accuracy": {
-        "phoenix_lufs": -28.358878130683078,
+        "phoenix_lufs": -28.356812933816162,
         "ffmpeg_lufs": -28.4,
-        "lufs_delta": 0.04112186931692108,
-        "sample_mae": 4.046306859097594e-06,
-        "sample_max_err": 2.5348737835884094e-05
+        "lufs_delta": 0.04318706618383672,
+        "sample_mae": 4.0690962456049945e-06,
+        "sample_max_err": 2.7704983949661255e-05
       }
     },
     "bench4_mp4_probe": {
       "phoenix": {
-        "median_ms": 15.678774503612658,
-        "min_ms": 9.760613000253215,
-        "max_ms": 17.463860000134446,
-        "rss_kb": 381980
+        "median_ms": 16.711593998479657,
+        "min_ms": 10.398708007414825,
+        "max_ms": 21.424164006020874,
+        "rss_kb": 381964
       },
       "ffprobe": {
-        "median_ms": 74.50652900297428,
-        "min_ms": 73.48221200663829,
-        "max_ms": 77.98503700178117,
-        "rss_kb": 381980
+        "median_ms": 75.35475549229886,
+        "min_ms": 74.54186498944182,
+        "max_ms": 76.00610500958283,
+        "rss_kb": 381964
       },
-      "speedup": 4.752063306083437
+      "speedup": 4.509130337845348
     },
     "bench5_mp4_faststart_remux": {
       "phoenix": {
-        "median_ms": 13.170425001590047,
-        "min_ms": 12.78918100433657,
-        "max_ms": 13.489908000337891,
-        "rss_kb": 381980
+        "median_ms": 13.605359999928623,
+        "min_ms": 13.274291006382555,
+        "max_ms": 14.14218099671416,
+        "rss_kb": 381964
       },
       "ffmpeg_faststart": {
-        "median_ms": 49.52801099716453,
-        "min_ms": 48.99749300238909,
-        "max_ms": 49.85789899365045,
-        "rss_kb": 381980
+        "median_ms": 50.27114599943161,
+        "min_ms": 49.98983000405133,
+        "max_ms": 50.43509398819879,
+        "rss_kb": 381964
       },
-      "speedup": 3.760547665787936,
+      "speedup": 3.6949515484849607,
       "input_bytes": 9068685
     },
     "bench6_gpu_fused_1080p_60f": {
       "device": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
+      "vulkan_device": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
       "video_fused_lanczos3_1080p": {
         "frames": 60.0,
-        "ms": 137.746263,
-        "fps": 435.5835047227379,
-        "mpix_s": 627.2402468007426
+        "ms": 140.169348,
+        "fps": 428.05364265516874,
+        "mpix_s": 616.397245423443
       },
       "gpu_vram_fused_lanczos3_1080p": {
         "frames": 60.0,
-        "ms": 19.701729,
-        "fps": 3045.4179935172187,
-        "mpix_s": 4385.401910664795
+        "ms": 20.110784,
+        "fps": 2983.4739411452088,
+        "mpix_s": 4296.202475249101
       },
       "gpu_vram_fused_grade_1080p": {
         "frames": 60.0,
-        "ms": 5.607577,
-        "fps": 10699.808491261021,
-        "mpix_s": 22187.122887478854
+        "ms": 5.913527,
+        "fps": 10146.22914548289,
+        "mpix_s": 21039.220756073322
       },
       "gpu_pcie_roundtrip_lanczos3_1080p": {
         "frames": 60.0,
-        "ms": 45.266767,
-        "fps": 1325.4757071562012
+        "ms": 46.000417,
+        "fps": 1304.336001997547
       },
-      "vram_speedup_vs_cpu_mt": 6.991582464665918,
-      "pcie_speedup_vs_cpu_mt": 3.042988755967485
+      "vulkan_vram_fused_lanczos3_1080p": {
+        "frames": 60.0,
+        "ms": 42.712246,
+        "fps": 1404.7493545527902,
+        "mpix_s": 2022.839070556018
+      },
+      "vulkan_vram_fused_grade_1080p": {
+        "frames": 60.0,
+        "ms": 11.040735,
+        "fps": 5434.420806223498,
+        "mpix_s": 11268.814983785045
+      },
+      "vram_speedup_vs_cpu_mt": 6.969859951755239,
+      "pcie_speedup_vs_cpu_mt": 3.0471321162153817,
+      "vk_vram_speedup_vs_cpu_mt": 3.2817133521847577
     },
     "bench7_av1_transcode_720p_90f": {
       "phoenix_cpu": {
-        "median_ms": 408.28255499945953,
-        "min_ms": 402.48384599544806,
-        "max_ms": 452.1634359989548
+        "median_ms": 524.4771739962744,
+        "min_ms": 512.6641910028411,
+        "max_ms": 541.9200940086739
       },
       "ffmpeg_svtav1": {
-        "median_ms": 306.7792880028719,
-        "min_ms": 284.13323200220475,
-        "max_ms": 307.6179999989108
+        "median_ms": 300.7179700070992,
+        "min_ms": 296.99423001147807,
+        "max_ms": 323.3570949960267
       },
-      "speedup_cpu_vs_ffmpeg": 0.751389654655409,
+      "speedup_cpu_vs_ffmpeg": 0.5733671261911493,
       "phoenix_gpu": {
-        "median_ms": 644.8804940009722,
-        "min_ms": 636.5959859977011,
-        "max_ms": 709.5942969972384
+        "median_ms": 721.3093140017008,
+        "min_ms": 719.6263959922362,
+        "max_ms": 801.1876099917572
       },
-      "speedup_gpu_vs_ffmpeg": 0.4757149438643269
+      "speedup_gpu_vs_ffmpeg": 0.416905707675903
+    },
+    "bench8_rtx_vram_hw_transcode_1080p_120f": {
+      "phoenix_nvdec_cuda_nvenc": {
+        "median_ms": 647.5977569934912,
+        "min_ms": 606.8506329902448,
+        "max_ms": 742.9742429958424
+      },
+      "ffmpeg_cuvid_cpufilter_nvenc": {
+        "median_ms": 1299.0371020132443,
+        "min_ms": 1286.283089997596,
+        "max_ms": 1308.4664319903823
+      },
+      "ffmpeg_cpu_x264": {
+        "median_ms": 984.5713899994735,
+        "min_ms": 930.0027480057906,
+        "max_ms": 1031.7247990024043
+      },
+      "speedup_vs_ffmpeg_hw": 2.0059320588818847,
+      "speedup_vs_ffmpeg_cpu": 1.520344039748379
     }
   },
   "gpu": {
@@ -269,10 +302,19 @@
     "sm_count": 46,
     "vram_mib": 7861
   },
+  "vulkan": {
+    "available": true,
+    "name": "NVIDIA GeForce RTX 3070 Ti Laptop GPU",
+    "api": "1.4.357",
+    "vram_mib": 8192
+  },
   "codecs": {
     "dav1d": true,
     "svt_av1": true,
     "openh264": true,
-    "opus": true
+    "opus": true,
+    "flac": true,
+    "nvdec": true,
+    "nvenc": true
   }
 }

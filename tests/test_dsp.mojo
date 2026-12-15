@@ -232,7 +232,7 @@ def test_gpu_fused_accuracy_and_dlpack() raises -> String:
     runner.process_frame(plan, src, dst_gpu)
 
     # Verify zero-copy kDLCUDA DLPack v1.0 export on VRAM destination frame.
-    var dlp = runner.dst_gpu.plane_dlpack_cuda(0)
+    var dlp = runner.dst_gpu.value().plane_dlpack_cuda(0)
     assert_true(dlp.is_valid())
     dlp.release()
 

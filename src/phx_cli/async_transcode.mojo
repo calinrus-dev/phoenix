@@ -264,8 +264,8 @@ def run_async_h264_mp4_to_av1(
         plan_storage.append(plan_opt.value().copy())
         plan_addr = Int(plan_storage.unsafe_ptr())
 
-    var dec_threads = 2 if threads <= 0 else (1 if threads == 1 else 2)
-    var flt_threads = 4 if threads <= 0 else (1 if threads == 1 else (threads // 2 if threads >= 4 else threads))
+    var dec_threads = 4 if threads <= 0 else (1 if threads == 1 else 4)
+    var flt_threads = 0 if threads <= 0 else threads
     var ctx = _AsyncH264WorkerCtx(
         q,
         demux.file.data_addr,

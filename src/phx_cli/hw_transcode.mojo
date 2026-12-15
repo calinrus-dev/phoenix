@@ -505,6 +505,15 @@ def _async_av1_decode_filter_worker(raw_ctx: OpaquePointer[MutUntrackedOrigin]) 
     var uv_bytes = out_cs * out_ch
     var total_bytes = y_bytes + 2 * uv_bytes
 
+    var dst_fmt = VideoFormat.yuv420p_bt709(c.out_range)
+    dst_fmt.color_matrix = c.out_matrix
+    var reusable_out = Optional[VideoFrame](None)
+    if c.has_filter != 0:
+        try:
+            reusable_out = VideoFrame(dst_fmt, c.out_w, c.out_h)
+        except:
+            pass
+
     def _emit_one(pts_val: Int64) capturing:
         var y_stride = Int(p_i32[unsafe_offset=8])
         var u_stride = Int(p_i32[unsafe_offset=9])
@@ -516,18 +525,14 @@ def _async_av1_decode_filter_worker(raw_ctx: OpaquePointer[MutUntrackedOrigin]) 
         if h_buf == 0:
             return
         var dst_base = pal_buf_data(h_buf)
-        if c.has_filter != 0:
+        if c.has_filter != 0 and reusable_out:
             try:
-                var dst_fmt = VideoFormat.yuv420p_bt709(c.out_range)
-                dst_fmt.color_matrix = c.out_matrix
-                var tmp_frame = VideoFrame(dst_fmt, c.out_w, c.out_h, pts=pts_val)
                 var plan_p = Pointer[FusedVideoPlan, MutAnyOrigin](unsafe_from_address=c.plan_addr)
                 execute_fused_yuv420_pipeline(
                     y_addr, y_stride, u_addr, v_addr, u_stride,
-                    tmp_frame, plan_p[unsafe_offset=0], c.filter_threads,
+                    reusable_out.value(), plan_p[unsafe_offset=0], c.filter_threads,
                 )
-                copy_bytes(dst_base, tmp_frame.storage.data_addr(), total_bytes)
-                keep(tmp_frame)
+                copy_bytes(dst_base, reusable_out.value().storage.data_addr(), total_bytes)
             except:
                 pal_buf_release(h_buf)
                 return
@@ -564,6 +569,7 @@ def _async_av1_decode_filter_worker(raw_ctx: OpaquePointer[MutUntrackedOrigin]) 
         if c.max_frames <= 0 or produced < c.max_frames:
             _emit_one(Int64(produced))
 
+    keep(reusable_out)
     pal_free_aligned(fslots)
     pal_av1dec_close(dec)
     ctx_p[unsafe_offset=0].produced_count = produced
@@ -616,8 +622,8 @@ def run_async_av1_mp4_to_mp4(
         szs[i] = demux.tracks[v_idx].samples[i].byte_size
         ptss[i] = demux.tracks[v_idx].samples[i].pts
 
-    var q = pal_queue_create(6)
-    var f_threads = threads if threads > 0 else 4
+    var q = pal_queue_create(16)
+    var f_threads = threads if threads > 0 else 0
     var d_threads = threads if threads > 0 else 4
     var wctx = _AsyncAv1WorkerCtx(
         q,
@@ -638,6 +644,10 @@ def run_async_av1_mp4_to_mp4(
         0,
         0,
     )
+
+    # Spawn concurrent decode+filter thread BEFORE Av1Encoder init so dav1d+Lanczos3 pre-fills
+    # the ring buffer in parallel during SVT-AV1's startup!
+    var thr = pal_thread_spawn(_async_av1_decode_filter_worker, Int(Pointer(to=wctx)))
 
     var enc = Av1Encoder(
         out_w, out_h, fps[0], fps[1], preset, crf, keyint, threads,
@@ -663,8 +673,6 @@ def run_async_av1_mp4_to_mp4(
     var step = Int32(fps[1] if fps[1] > 0 else 1)
     var vt = Mp4EncodedTrack("vide", "av01", ts, out_w, out_h, stsd^)
 
-    # Spawn concurrent decode+filter thread!
-    var thr = pal_thread_spawn(_async_av1_decode_filter_worker, Int(Pointer(to=wctx)))
     var popped_ptr: Int = 0
     var frames_fed = 0
     var pkts_out = 0

@@ -538,20 +538,23 @@ def main() -> int:
     # ---------- BENCH 6: RTX GPU Fused Pipeline (VRAM-Resident & PCIe Round-Trip) ----------
     dev_json = json.loads(subprocess.check_output([str(PHX_BIN), "devices", "--json"], text=True))
     results["gpu"] = dev_json["gpu"]
+    results["vulkan"] = dev_json.get("vulkan", {})
     results["codecs"] = dev_json["codecs"]
 
-    if dev_json["gpu"]["available"]:
-        print(f"\n[Bench 6] GPU Fused 1080p 60f ({dev_json['gpu']['name']}) vs CPU 20T AVX2", flush=True)
+    if dev_json["gpu"]["available"] or dev_json.get("vulkan", {}).get("available"):
+        print(f"\n[Bench 6] GPU Fused 1080p 60f (CUDA + Vulkan Compute SPIR-V on {dev_json['gpu']['name']}) vs CPU 20T AVX2", flush=True)
         out_gpu_bench = subprocess.check_output(
             [str(PHX_BIN), "bench", "--gpu", "-n", "60"], text=True
         )
-        b6: dict[str, object] = {"device": dev_json["gpu"]["name"]}
+        b6: dict[str, object] = {"device": dev_json["gpu"]["name"], "vulkan_device": dev_json.get("vulkan", {}).get("name", "")}
         for line in out_gpu_bench.splitlines():
             for tag in (
                 "video_fused_lanczos3_1080p",
                 "gpu_vram_fused_lanczos3_1080p",
                 "gpu_vram_fused_grade_1080p",
                 "gpu_pcie_roundtrip_lanczos3_1080p",
+                "vulkan_vram_fused_lanczos3_1080p",
+                "vulkan_vram_fused_grade_1080p",
             ):
                 if f"[{tag}]" in line:
                     kv: dict[str, float] = {}
@@ -569,13 +572,22 @@ def main() -> int:
             pcie_ms = b6["gpu_pcie_roundtrip_lanczos3_1080p"]["ms"]  # type: ignore[index]
             b6["vram_speedup_vs_cpu_mt"] = cpu_ms / vram_ms
             b6["pcie_speedup_vs_cpu_mt"] = cpu_ms / pcie_ms
-            print(
-                f"  CPU 20T={cpu_ms:.2f}ms | GPU VRAM={vram_ms:.2f}ms ({cpu_ms/vram_ms:.2f}x) | "
-                f"GPU PCIe RT={pcie_ms:.2f}ms ({cpu_ms/pcie_ms:.2f}x) | "
-                f"GPU Grade VRAM={b6['gpu_vram_fused_grade_1080p']['ms']:.2f}ms "  # type: ignore[index]
-                f"({b6['gpu_vram_fused_grade_1080p']['fps']:.0f} FPS)",  # type: ignore[index]
-                flush=True,
+            msg6 = (
+                f"  CPU 20T={cpu_ms:.2f}ms | CUDA VRAM={vram_ms:.2f}ms ({cpu_ms/vram_ms:.2f}x) | "
+                f"CUDA PCIe RT={pcie_ms:.2f}ms ({cpu_ms/pcie_ms:.2f}x) | "
+                f"CUDA Grade={b6['gpu_vram_fused_grade_1080p']['ms']:.2f}ms "  # type: ignore[index]
+                f"({b6['gpu_vram_fused_grade_1080p']['fps']:.0f} FPS)"  # type: ignore[index]
             )
+            if "vulkan_vram_fused_lanczos3_1080p" in b6:
+                vk_l3 = b6["vulkan_vram_fused_lanczos3_1080p"]["ms"]  # type: ignore[index]
+                vk_gr = b6["vulkan_vram_fused_grade_1080p"]["ms"]  # type: ignore[index]
+                b6["vk_vram_speedup_vs_cpu_mt"] = cpu_ms / vk_l3
+                msg6 += (
+                    f"\n  Vulkan SPIR-V VRAM Lanczos3={vk_l3:.2f}ms ({cpu_ms/vk_l3:.2f}x vs CPU, "
+                    f"{b6['vulkan_vram_fused_lanczos3_1080p']['fps']:.0f} FPS) | "  # type: ignore[index]
+                    f"Vulkan Grade={vk_gr:.2f}ms ({b6['vulkan_vram_fused_grade_1080p']['fps']:.0f} FPS)"  # type: ignore[index]
+                )
+            print(msg6, flush=True)
         results["benchmarks"]["bench6_gpu_fused_1080p_60f"] = b6
 
     # ---------- BENCH 7: End-to-End AV1 Transcode (720p 90f -> 640x360 Lanczos3+Grade -> AV1 Faststart MP4) ----------
@@ -636,6 +648,64 @@ def main() -> int:
             msg += f" | phoenix(GPU)={r_b7_gpu['median_ms']:.1f}ms ({b7['speedup_gpu_vs_ffmpeg']:.2f}x)"
         print(msg, flush=True)
         results["benchmarks"]["bench7_av1_transcode_720p_90f"] = b7
+
+    # ---------- BENCH 8: Zero-Copy RTX VRAM Hardware Transcode (1080p 120f H.264 -> 720p Lanczos3+Grade -> H.264) ----------
+    if dev_json["codecs"].get("nvdec") and dev_json["codecs"].get("nvenc"):
+        print("\n[Bench 8] Zero-Copy RTX VRAM HW Transcode (1080p 120f H.264 -> 720p Lanczos3+Grade -> H.264 Faststart MP4)", flush=True)
+        h264_1080 = TMPFS_DIR / "transcode_in_1080p_120f_h264.mp4"
+        if not h264_1080.exists():
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=4",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+                    str(h264_1080),
+                ],
+                check=True,
+            )
+        out_b8_phx = TMPFS_DIR / "b8_phx_nvenc.mp4"
+        out_b8_ff_hw = TMPFS_DIR / "b8_ff_hw.mp4"
+        out_b8_ff_cpu = TMPFS_DIR / "b8_ff_cpu.mp4"
+        pipe_b8 = (
+            "to_rgb(matrix=bt709, range=limited) "
+            "|> scale(1280x720, filter=lanczos3) "
+            "|> grade(gain=1.08, gamma=1.05) "
+            "|> to_yuv420(matrix=bt709, range=limited)"
+        )
+        lut_b8 = "255*pow(clip((val/255)*1.08,0,1),1.05)"
+        vf_b8 = (
+            f"zscale=min=709:rin=limited:cin=left:f=bilinear,format=gbrp,"
+            f"lutrgb='r={lut_b8}:g={lut_b8}:b={lut_b8}',"
+            f"zscale=w=1280:h=720:f=lanczos:m=709:r=limited,format=yuv420p"
+        )
+        r_b8_phx = measure_cmd([
+            str(PHX_BIN), "transcode", str(h264_1080), "-o", str(out_b8_phx),
+            "--vcodec", "h264_nvenc", "--bitrate", "4000k", "-p", pipe_b8,
+        ], iters=3)
+        r_b8_ff_hw = measure_cmd([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-c:v", "h264_cuvid", "-i", str(h264_1080), "-vf", vf_b8,
+            "-c:v", "h264_nvenc", "-b:v", "4000k", "-movflags", "+faststart", str(out_b8_ff_hw),
+        ], iters=3)
+        r_b8_ff_cpu = measure_cmd([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(h264_1080), "-vf", vf_b8,
+            "-c:v", "libx264", "-preset", "veryfast", "-b:v", "4000k", "-movflags", "+faststart", str(out_b8_ff_cpu),
+        ], iters=3)
+        b8: dict[str, object] = {
+            "phoenix_nvdec_cuda_nvenc": {k: r_b8_phx[k] for k in ("median_ms", "min_ms", "max_ms")},
+            "ffmpeg_cuvid_cpufilter_nvenc": {k: r_b8_ff_hw[k] for k in ("median_ms", "min_ms", "max_ms")},
+            "ffmpeg_cpu_x264": {k: r_b8_ff_cpu[k] for k in ("median_ms", "min_ms", "max_ms")},
+            "speedup_vs_ffmpeg_hw": r_b8_ff_hw["median_ms"] / r_b8_phx["median_ms"],
+            "speedup_vs_ffmpeg_cpu": r_b8_ff_cpu["median_ms"] / r_b8_phx["median_ms"],
+        }
+        print(
+            f"  phoenix(Zero-Copy VRAM NVDEC+CUDA+NVENC)={r_b8_phx['median_ms']:.1f}ms ({120000.0/r_b8_phx['median_ms']:.0f} FPS) | "
+            f"ffmpeg(cuvid+zscale+lutrgb+nvenc)={r_b8_ff_hw['median_ms']:.1f}ms ({b8['speedup_vs_ffmpeg_hw']:.2f}x) | "
+            f"ffmpeg(CPU x264)={r_b8_ff_cpu['median_ms']:.1f}ms ({b8['speedup_vs_ffmpeg_cpu']:.2f}x)",
+            flush=True,
+        )
+        results["benchmarks"]["bench8_rtx_vram_hw_transcode_1080p_120f"] = b8
 
     out_json = ROOT / "bench" / "results.json"
     out_json.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

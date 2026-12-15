@@ -17,7 +17,7 @@ jobs:
       - name: Install clean-room BSD codec dev libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libdav1d-dev libsvtav1enc-dev libopus-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libdav1d-dev libsvtav1enc-dev libopus-dev libflac-dev
           sudo apt-get install -y --no-install-recommends libopenh264-dev || true
       - name: Run static hygiene and layering gate
         run: python3 scripts/check_hygiene.py
@@ -37,9 +37,9 @@ jobs:
       - name: Install clean-room codec dev libraries and ffmpeg for interop matrix
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libdav1d-dev libsvtav1enc-dev libopus-dev ffmpeg
+          sudo apt-get install -y --no-install-recommends pkg-config libdav1d-dev libsvtav1enc-dev libopus-dev libflac-dev ffmpeg
           sudo apt-get install -y --no-install-recommends libopenh264-dev || true
-      - name: Run full 11-gate verification suite
+      - name: Run full 13-gate verification suite (including freestanding phx_audio & external consumer)
         run: pixi run test
       - name: Build native phoenix CLI binary
         run: pixi run build
