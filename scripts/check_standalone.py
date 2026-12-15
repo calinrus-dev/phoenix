@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Verifies each standalone Phoenix Mojo package compiles and passes tests in an isolated include tree."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+STANDALONE_PACKAGES: dict[str, tuple[str, ...]] = {
+    "phx_core": ("phx_core",),
+    "phx_io": ("phx_core", "phx_io"),
+    "phx_dsp": ("phx_core", "phx_dsp"),
+    "phx_graph": ("phx_core", "phx_dsp", "phx_graph"),
+}
+
+SMOKE_TESTS: dict[str, str] = {
+    "phx_core": "tests/test_core.mojo",
+    "phx_io": "tests/test_io.mojo",
+    "phx_dsp": "tests/test_dsp.mojo",
+    "phx_graph": "tests/test_graph.mojo",
+}
+
+
+def main() -> int:
+    mojo = shutil.which("mojo")
+    if not mojo:
+        print("ERROR: mojo not found on PATH", file=sys.stderr)
+        return 1
+
+    pal_lib = ROOT / "build" / "libphoenix_pal.a"
+    if not pal_lib.exists():
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "build.py"), "--pal-only"], cwd=ROOT, check=True)
+
+    for pkg, allowed in STANDALONE_PACKAGES.items():
+        test_file = ROOT / SMOKE_TESTS[pkg]
+        if not test_file.exists():
+            print(f"ERROR: missing standalone test {test_file}", file=sys.stderr)
+            return 1
+        with tempfile.TemporaryDirectory(prefix=f"phx_iso_{pkg}_") as tmp:
+            iso_src = Path(tmp) / "src"
+            iso_src.mkdir()
+            for dep in allowed:
+                shutil.copytree(ROOT / "src" / dep, iso_src / dep)
+            out_bin = Path(tmp) / f"test_{pkg}"
+            cmd = [
+                mojo,
+                "build",
+                "-O2",
+                "--Werror",
+                "-I",
+                str(iso_src),
+                str(test_file),
+                "-o",
+                str(out_bin),
+                "-Xlinker",
+                str(pal_lib),
+                "-Xlinker",
+                "-lpthread",
+            ]
+            env = os.environ.copy()
+            if Path("/usr/bin/ld").exists():
+                env["PATH"] = "/usr/bin:" + env.get("PATH", "")
+            subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+            subprocess.run([str(out_bin)], cwd=ROOT, check=True)
+            print(f"PASS standalone | {pkg} (allowed deps: {', '.join(allowed)})", flush=True)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

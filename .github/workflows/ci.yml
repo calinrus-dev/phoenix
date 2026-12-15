@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene-and-pal:
+    name: Hygiene & C11 PAL (ASan/UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run static hygiene and layering gate
+        run: python3 scripts/check_hygiene.py
+      - name: Compile C11 PAL and run ASan/UBSan stress tests
+        run: python3 scripts/build.py --test-pal
+
+  mojo-build-and-test:
+    name: Mojo 1.2 Standalone Isolation, Tests & CLI Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Pixi (Mojo 1.2 + Clang/LLD)
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+          activate-environment: true
+      - name: Run full verification suite
+        run: pixi run test
+      - name: Build native phoenix CLI binary
+        run: pixi run build
+      - name: Smoke-test compiled binary
+        run: ./build/phoenix --help

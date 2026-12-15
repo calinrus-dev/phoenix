@@ -1,0 +1,10 @@
+# Declarative multi-output video DAG: single decode, zero intermediate frames.
+in src = file("input.y4m")
+
+let graded = src
+  |> crop(x=160, y=90, w=1600, h=900)
+  |> to_rgb(matrix=bt709, range=limited)
+  |> grade(gain=1.15, bias=0.02, contrast=1.08, gamma=0.92)
+
+out master  = graded |> scale(1280x720, filter=lanczos3) |> to_yuv420(matrix=bt709, range=limited) |> write("master_720p.y4m")
+out preview = graded |> scale(640x360,  filter=bilinear) |> to_yuv420(matrix=bt709, range=limited) |> write("preview_360p.y4m")
