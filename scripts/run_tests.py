@@ -11,6 +11,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+from build import mojo_linker_args  # noqa: E402
+
 BUILD_TESTS = ROOT / "build" / "tests"
 PAL_LIB = ROOT / "build" / "libphoenix_pal.a"
 
@@ -18,6 +21,7 @@ SUITES: dict[str, str] = {
     "core": "tests/test_core.mojo",
     "io": "tests/test_io.mojo",
     "dsp": "tests/test_dsp.mojo",
+    "codec": "tests/test_codec.mojo",
     "graph": "tests/test_graph.mojo",
     "cli": "tests/test_cli.py",
     "fuzz": "tests/test_fuzz.py",
@@ -43,10 +47,7 @@ def run_mojo_suite(name: str, rel_path: str) -> None:
         str(ROOT / rel_path),
         "-o",
         str(out_bin),
-        "-Xlinker",
-        str(PAL_LIB),
-        "-Xlinker",
-        "-lpthread",
+        *mojo_linker_args(),
     ]
     print("+", " ".join(cmd), flush=True)
     env = os.environ.copy()

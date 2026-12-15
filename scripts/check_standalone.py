@@ -11,11 +11,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+from build import mojo_linker_args  # noqa: E402
 
 STANDALONE_PACKAGES: dict[str, tuple[str, ...]] = {
     "phx_core": ("phx_core",),
     "phx_io": ("phx_core", "phx_io"),
     "phx_dsp": ("phx_core", "phx_dsp"),
+    "phx_codec": ("phx_core", "phx_codec"),
     "phx_graph": ("phx_core", "phx_dsp", "phx_graph"),
 }
 
@@ -23,6 +26,7 @@ SMOKE_TESTS: dict[str, str] = {
     "phx_core": "tests/test_core.mojo",
     "phx_io": "tests/test_io.mojo",
     "phx_dsp": "tests/test_dsp.mojo",
+    "phx_codec": "tests/test_codec.mojo",
     "phx_graph": "tests/test_graph.mojo",
 }
 
@@ -37,6 +41,7 @@ def main() -> int:
     if not pal_lib.exists():
         subprocess.run([sys.executable, str(ROOT / "scripts" / "build.py"), "--pal-only"], cwd=ROOT, check=True)
 
+    link_args = mojo_linker_args()
     for pkg, allowed in STANDALONE_PACKAGES.items():
         test_file = ROOT / SMOKE_TESTS[pkg]
         if not test_file.exists():
@@ -58,10 +63,7 @@ def main() -> int:
                 str(test_file),
                 "-o",
                 str(out_bin),
-                "-Xlinker",
-                str(pal_lib),
-                "-Xlinker",
-                "-lpthread",
+                *link_args,
             ]
             env = os.environ.copy()
             if Path("/usr/bin/ld").exists():

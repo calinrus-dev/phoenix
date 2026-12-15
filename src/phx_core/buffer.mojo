@@ -15,6 +15,23 @@ comptime SIDEDATA_C2PA_MANIFEST: Int32 = 3
 comptime SIDEDATA_CUSTOM: Int32 = 4
 
 
+@always_inline
+def copy_bytes(dst_addr: Int, src_addr: Int, count: Int):
+    """SIMD-accelerated non-overlapping raw byte copy (32 bytes/iter + scalar tail)."""
+    if count <= 0:
+        return
+    var dst = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=dst_addr)
+    var src = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=src_addr)
+    var i = 0
+    while i + 32 <= count:
+        var v = src.unsafe_offset(i).unsafe_load[width=32]()
+        dst.unsafe_offset(i).unsafe_store[width=32](v)
+        i += 32
+    while i < count:
+        dst[unsafe_offset=i] = src[unsafe_offset=i]
+        i += 1
+
+
 struct BufferRef(Copyable, Movable):
     """Atomic-refcounted 64B-aligned buffer supporting zero-copy sharing and CoW mutation."""
 

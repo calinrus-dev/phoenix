@@ -10,17 +10,25 @@
 
 ## v0.2 — Real-World Containers, Interop & Stability Hardening (Shipped)
 
-- [x] Transposed 8-wide AVX2 horizontal FIR resampler (`Bench 2 1T`: `558 ms -> 433.2 ms`, `0.98x` parity with `libzimg`/`zscale`)
+- [x] Transposed 8-wide AVX2 horizontal FIR resampler (`Bench 2 1T`: `558 ms -> 433 ms`, parity/win vs `libzimg`/`zscale`)
 - [x] Full clean-room ISOBMFF/MP4 & fragmented CMAF demuxer (`stts`, `ctts` v0/v1, `stsc`, `stsz`, `stco`/`co64`, `stss`, `elst`, `mvex`/`trex`, `moof`/`traf`/`tfhd`/`tfdt`/`trun`) with MoQ GOP `(group_id, object_id)` mapping
 - [x] Single-pass web-ready Faststart MP4 muxer & lossless remuxer (`phoenix remux`: `mp4 -> mp4` faststart, keyframe-snapped `--trim`, CMAF de-fragmentation, `mp4 <-> ivf`)
 - [x] Clean-room AV1 & AV2 OBU bitstream parser + ISO BMFF `av1C` builder (`src/phx_io/obu.mojo`)
 - [x] Deep container/bitstream validator (`phoenix validate`) and clean stderr error diagnostics (zero raw tracebacks)
-- [x] 192-case adversarial/fuzz/OOM-bomb hardening suite (`tests/test_fuzz.py`) + real `ffmpeg n9.1` interoperability matrix (`tests/test_interop.py`: H.264 B-frames + AAC, HEVC `hvc1`, AV1 MP4↔IVF, fragmented CMAF)
+- [x] 192-case adversarial/fuzz/OOM-bomb hardening suite (`tests/test_fuzz.py`) + real `ffmpeg n9.1` interoperability matrix (`tests/test_interop.py`)
 
-## v0.3 — GPU Zero-Copy, Hardware Codecs & 2030 Streaming (Next)
+## v0.3 — Clean-Room Codecs, End-to-End Transcoding & RTX GPU Compute (Shipped)
 
-- [ ] Optional `[feature.gpu]` (`max.gpu.host.DeviceContext`) VRAM-resident fused compute kernels + Python `__dlpack__` zero-copy PyTorch/MAX bridge
-- [ ] Vulkan Video (`VK_KHR_video_decode_queue` / `VK_KHR_video_encode_queue`) zero-copy `ExternalDMA` backend for H.264/HEVC/AV1
+- [x] Standalone `phx_codec` package (`MIT OR Apache-2.0`, zero `libav*`) wrapping clean-room BSD codecs: **AV1** (`libdav1d` + `libSvtAv1Enc`), **H.264/AVC** (`libopenh264` + pure-Mojo Annex-B ↔ AVCC / `avcC`), and **Opus** (`libopus` + ISO BMFF `dOps`)
+- [x] Streaming **O(1)-RAM** `phoenix transcode` CLI supporting `MP4 / IVF / Y4M / WAV` end-to-end transcoding with fused CPU AVX2 or GPU filtering, lossless audio passthrough (`--acodec copy`), and Faststart MP4 muxing (`av01`+`av1C`, `avc1`+`avcC`, `Opus`+`dOps`)
+- [x] Runtime `dlopen` **CUDA Driver + NVRTC JIT** GPU backend (`pal/phx_gpu.c`, `src/phx_dsp/gpu_pipeline.mojo`) with FNV-1a PTX disk cache, `DeviceGPU` VRAM frames, real **`kDLCUDA` DLPack v1.0** export, and `to_device() |> ... |> to_host()` graph dispatch (**3,045 FPS** VRAM Lanczos3+Grade, **10,700 FPS** VRAM Grade on RTX 3070 Ti)
+- [x] Hardware & codec discovery command (`phoenix devices [--json]`) and expanded 10-case `ffmpeg -v error` transcode interoperability matrix
+
+## v0.4 — Zero-Copy Hardware Codecs, Async Pipelines & 2030 Streaming (Next)
+
+- [ ] Decoupled multi-threaded async transcode stage queues (`demux -> decode -> filter -> encode` concurrent ring buffers) to overtake `ffmpeg` on short-clip software transcodes
+- [ ] Zero-copy hardware video decode/encode (**NVDEC/NVENC** + **Vulkan Video `VK_KHR_video_*`**) keeping frames 100% VRAM-resident end-to-end (`ExternalDMA` / `DeviceGPU`)
+- [ ] Cross-vendor **Vulkan Compute** GPU filter backend (AMD / Intel Arc / Apple Silicon) + Matroska/WebM (`EBML`) & FLAC container/codec support
 - [ ] Media over QUIC (IETF MOQT / `moq-lite`) native ingest & relay client mapping directly to `Packet(group_id, object_id)`
 - [ ] C2PA 2.4 JUMBF/COSE manifest parser, propagation, and signing via `SideData`
-- [ ] Out-of-process isolated legacy codec worker (`memfd` + Unix socket IPC) for optional GPL/LGPL interoperability without contaminating core licensing
+- [ ] Python `__dlpack__` zero-copy bridge exporting `kDLCPU` & `kDLCUDA` tensors directly into PyTorch / JAX / MAX

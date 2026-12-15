@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build orchestrator for Phoenix C11 PAL and Mojo 1.2 native binaries."""
+"""Build orchestrator for Phoenix C11 PAL (core + GPU + clean-room codecs) and Mojo 1.2 binaries."""
 
 from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12,10 +13,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_DIR = ROOT / "build"
-PAL_SRC = ROOT / "pal" / "phx_pal.c"
-PAL_OBJ = BUILD_DIR / "pal" / "phx_pal.o"
+PAL_DIR = ROOT / "pal"
+PAL_SOURCES = (
+    PAL_DIR / "phx_pal.c",
+    PAL_DIR / "phx_gpu.c",
+    PAL_DIR / "phx_codecs.c",
+)
 PAL_LIB = BUILD_DIR / "libphoenix_pal.a"
 CLI_BIN = BUILD_DIR / "phoenix"
+
+OPTIONAL_CODECS: tuple[tuple[str, str], ...] = (
+    ("dav1d", "PHX_HAVE_DAV1D"),
+    ("SvtAv1Enc", "PHX_HAVE_SVTAV1"),
+    ("openh264", "PHX_HAVE_OPENH264"),
+    ("opus", "PHX_HAVE_OPUS"),
+)
 
 
 def _find_tool(candidates: tuple[str, ...]) -> str:
@@ -39,32 +51,100 @@ def _run(cmd: list[str], env: dict[str, str] | None = None) -> None:
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
 
+def _find_host_cc() -> str:
+    """Prefer system C compiler when linking host libraries to avoid conda sysroot glibc mismatch."""
+    for path in ("/usr/bin/clang", "/usr/bin/gcc", "/usr/bin/cc"):
+        if Path(path).exists():
+            return path
+    return _find_tool(("clang", "gcc", "cc"))
+
+
+def detect_codec_flags() -> tuple[list[str], list[str]]:
+    """Queries pkg-config for clean-room BSD codec libraries and returns (cflags, ldflags)."""
+    cflags: list[str] = []
+    ldflags: list[str] = []
+    pkg_cfg = shutil.which("pkg-config")
+    if not pkg_cfg:
+        return cflags, ldflags
+
+    seen_inc: set[str] = set()
+    for pkg_name, macro in OPTIONAL_CODECS:
+        chk = subprocess.run([pkg_cfg, "--exists", pkg_name], capture_output=True)
+        if chk.returncode != 0:
+            continue
+        cflags.append(f"-D{macro}=1")
+        incdir = subprocess.check_output([pkg_cfg, "--variable=includedir", pkg_name], text=True).strip()
+        if incdir and incdir not in seen_inc and Path(incdir).exists():
+            seen_inc.add(incdir)
+            cflags.extend(["-isystem", incdir])
+        cf = subprocess.check_output([pkg_cfg, "--cflags", pkg_name], text=True).strip()
+        lf = subprocess.check_output([pkg_cfg, "--libs", pkg_name], text=True).strip()
+        if cf:
+            cflags.extend(shlex.split(cf))
+        libdir = subprocess.check_output([pkg_cfg, "--variable=libdir", pkg_name], text=True).strip()
+        for tok in shlex.split(lf):
+            if tok.startswith("-l") and libdir:
+                so_path = Path(libdir) / f"lib{tok[2:]}.so"
+                if so_path.exists():
+                    ldflags.append(str(so_path))
+                    continue
+            ldflags.append(tok)
+    return cflags, ldflags
+
+
+def mojo_linker_args() -> list[str]:
+    """Returns `-Xlinker` argument list to link libphoenix_pal.a, POSIX libs, and detected codecs."""
+    _, codec_ld = detect_codec_flags()
+    args = [
+        "-Xlinker",
+        str(PAL_LIB),
+        "-Xlinker",
+        "-lpthread",
+        "-Xlinker",
+        "-ldl",
+    ]
+    for flag in codec_ld:
+        args.extend(["-Xlinker", flag])
+    return args
+
+
 def build_pal() -> Path:
-    cc = _find_tool(("clang", "cc", "gcc"))
+    cc = _find_host_cc()
     ar = _find_tool(("llvm-ar", "ar"))
-    PAL_OBJ.parent.mkdir(parents=True, exist_ok=True)
-    _run([
-        cc,
-        "-std=c11",
-        "-O3",
-        "-fPIC",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-pthread",
-        "-c",
-        str(PAL_SRC),
-        "-o",
-        str(PAL_OBJ),
-    ])
-    _run([ar, "rcs", str(PAL_LIB), str(PAL_OBJ)])
+    obj_dir = BUILD_DIR / "pal"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    codec_cf, _ = detect_codec_flags()
+
+    objs: list[str] = []
+    for src in PAL_SOURCES:
+        obj = obj_dir / (src.stem + ".o")
+        cmd = [
+            cc,
+            "-std=c11",
+            "-O3",
+            "-fPIC",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+            str(PAL_DIR),
+        ]
+        if src.name == "phx_codecs.c":
+            cmd.extend(codec_cf)
+        cmd.extend(["-c", str(src), "-o", str(obj)])
+        _run(cmd)
+        objs.append(str(obj))
+
+    _run([ar, "rcs", str(PAL_LIB), *objs])
     return PAL_LIB
 
 
 def test_pal() -> None:
-    cc = _find_tool(("clang", "gcc"))
+    cc = _find_host_cc()
     out_bin = BUILD_DIR / "tests" / "test_pal_asan"
     out_bin.parent.mkdir(parents=True, exist_ok=True)
+    codec_cf, codec_ld = detect_codec_flags()
     cmd = [
         cc,
         "-std=c11",
@@ -76,10 +156,15 @@ def test_pal() -> None:
         "-fsanitize=address,undefined",
         "-fno-omit-frame-pointer",
         "-pthread",
-        str(PAL_SRC),
+        "-I",
+        str(PAL_DIR),
+        *codec_cf,
+        *[str(s) for s in PAL_SOURCES],
         str(ROOT / "tests" / "test_pal.c"),
         "-o",
         str(out_bin),
+        "-ldl",
+        *codec_ld,
     ]
     _run(cmd)
     env = os.environ.copy()
@@ -107,10 +192,7 @@ def build_cli(opt_level: str = "3", bitexact: bool = False) -> Path:
         str(ROOT / "src" / "phx_cli" / "main.mojo"),
         "-o",
         str(CLI_BIN),
-        "-Xlinker",
-        str(PAL_LIB),
-        "-Xlinker",
-        "-lpthread",
+        *mojo_linker_args(),
     ])
     _run(cmd, env=_mojo_env())
     return CLI_BIN

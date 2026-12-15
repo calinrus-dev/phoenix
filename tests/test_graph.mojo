@@ -56,10 +56,20 @@ def test_video_fusion_and_domain_gates() raises:
         dom_rejected = True
     assert_true(dom_rejected)
 
-    # 4) Explicit to_device() |> to_host() succeeds cleanly.
+    # 4) Explicit to_device() |> to_host() succeeds cleanly (CPU ops after to_host).
     var ok_domain = parse_pipe_expr("to_device() |> to_host() |> to_rgb(matrix=bt709, range=limited)")
     var ok_c = compile_video_pipeline(VideoFormat.yuv420p_bt709(), 640, 360, ok_domain)
     assert_true(ok_c.fast_int16_rgb_only)
+    assert_true(not ok_c.uses_gpu)
+
+    # 5) Explicit to_device() |> GPU fused ops |> to_host() dispatches to CUDA/NVRTC GPU!
+    var gpu_ops = parse_pipe_expr(
+        "to_device() |> to_rgb(matrix=bt709, range=limited) |> scale(320x180, filter=lanczos3) |> grade(gain=1.1, gamma=1.1) |> to_host()"
+    )
+    var gpu_c = compile_video_pipeline(VideoFormat.yuv420p_bt709(), 640, 360, gpu_ops)
+    assert_true(gpu_c.uses_gpu)
+    assert_equal(gpu_c.output_w, 320)
+    assert_equal(gpu_c.output_h, 180)
 
 
 def test_phx_fanout_dag_and_audio() raises:

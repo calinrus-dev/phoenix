@@ -18,6 +18,7 @@ from phx_core import (
     VideoFrame,
     chroma_location_name,
     color_range_name,
+    copy_bytes,
     pal_cpu_count,
     pal_peak_rss_kb,
     pal_time_ns,
@@ -32,11 +33,19 @@ from phx_dsp import (
     FusedAudioPlan,
     FusedVideoPlan,
     GammaLut,
+    GpuPipelineRunner,
+    GpuVideoFrame,
     execute_fused_audio_f32,
     execute_fused_yuv420_pipeline,
+    execute_gpu_fused_vram,
+    gpu_init_device,
+    gpu_sync_stream,
+    probe_gpu_device,
     yuv420p_to_rgb24_fast,
 )
 from phx_graph import (
+    OP_TO_DEVICE,
+    OP_TO_HOST,
     OutputBranch,
     PipelineOp,
     compile_audio_pipeline,
@@ -303,7 +312,84 @@ def _run_video_branch(
     ) and out_path.byte_length() > 0
 
     var frames_done: Int = 0
-    if write_y4m:
+    if compiled.uses_gpu:
+        var runner = GpuPipelineRunner(
+            reader.info.video_format(),
+            reader.info.width,
+            reader.info.height,
+            compiled.output_format,
+            compiled.output_w,
+            compiled.output_h,
+        )
+        var stage_in = VideoFrame(
+            reader.info.video_format(), reader.info.width, reader.info.height, 0
+        )
+        var sw = reader.info.width
+        var sh = reader.info.height
+        var cw = sw // 2
+        var ch_uv = sh // 2
+        if write_y4m:
+            var writer = Y4mWriter(
+                out_path,
+                compiled.output_w,
+                compiled.output_h,
+                reader.info.fps,
+                compiled.output_format.color_range,
+                compiled.output_format.chroma_location,
+            )
+            while True:
+                var opt = reader.next_frame_view()
+                if not opt:
+                    break
+                var v = opt.value()
+                for r in range(sh):
+                    copy_bytes(stage_in.plane_addr(0) + r * stage_in.p0.stride, v.y_addr + r * v.y_stride, sw)
+                for r in range(ch_uv):
+                    copy_bytes(stage_in.plane_addr(1) + r * stage_in.p1.stride, v.u_addr + r * v.uv_stride, cw)
+                    copy_bytes(stage_in.plane_addr(2) + r * stage_in.p2.stride, v.v_addr + r * v.uv_stride, cw)
+                runner.process_frame(compiled.plan, stage_in, out_frame)
+                writer.write_frame(out_frame)
+                frames_done += 1
+            writer.close()
+        elif write_raw:
+            var writer = BufferedWriter(out_path)
+            var ch = 4 if compiled.output_format.pixel_format == PIX_RGBA else 3
+            var row_bytes = compiled.output_w * ch
+            while True:
+                var opt = reader.next_frame_view()
+                if not opt:
+                    break
+                var v = opt.value()
+                for r in range(sh):
+                    copy_bytes(stage_in.plane_addr(0) + r * stage_in.p0.stride, v.y_addr + r * v.y_stride, sw)
+                for r in range(ch_uv):
+                    copy_bytes(stage_in.plane_addr(1) + r * stage_in.p1.stride, v.u_addr + r * v.uv_stride, cw)
+                    copy_bytes(stage_in.plane_addr(2) + r * stage_in.p2.stride, v.v_addr + r * v.uv_stride, cw)
+                runner.process_frame(compiled.plan, stage_in, out_frame)
+                var base_addr = out_frame.plane_addr(0)
+                if out_frame.p0.stride == row_bytes:
+                    writer.write_raw(base_addr, row_bytes * compiled.output_h)
+                else:
+                    for row in range(compiled.output_h):
+                        writer.write_raw(base_addr + row * out_frame.p0.stride, row_bytes)
+                keep(out_frame)
+                frames_done += 1
+            writer.close()
+        else:
+            while True:
+                var opt = reader.next_frame_view()
+                if not opt:
+                    break
+                var v = opt.value()
+                for r in range(sh):
+                    copy_bytes(stage_in.plane_addr(0) + r * stage_in.p0.stride, v.y_addr + r * v.y_stride, sw)
+                for r in range(ch_uv):
+                    copy_bytes(stage_in.plane_addr(1) + r * stage_in.p1.stride, v.u_addr + r * v.uv_stride, cw)
+                    copy_bytes(stage_in.plane_addr(2) + r * stage_in.p2.stride, v.v_addr + r * v.uv_stride, cw)
+                runner.process_frame(compiled.plan, stage_in, out_frame)
+                frames_done += 1
+        keep(stage_in)
+    elif write_y4m:
         var writer = Y4mWriter(
             out_path,
             compiled.output_w,
@@ -492,8 +578,25 @@ def cmd_run_inline(
     explain: Bool,
     dry_run: Bool,
     threads: Int,
+    force_gpu: Bool = False,
 ) raises:
-    var ops = parse_pipe_expr(pipe_expr)
+    var raw_ops = parse_pipe_expr(pipe_expr)
+    var ops = List[PipelineOp]()
+    if force_gpu and len(raw_ops) > 0:
+        var has_dev = False
+        for i in range(len(raw_ops)):
+            if raw_ops[i].kind == OP_TO_DEVICE:
+                has_dev = True
+                break
+        if has_dev:
+            ops = raw_ops^
+        else:
+            ops.append(PipelineOp(OP_TO_DEVICE, "to_device"))
+            for i in range(len(raw_ops)):
+                ops.append(raw_ops[i].copy())
+            ops.append(PipelineOp(OP_TO_HOST, "to_host"))
+    else:
+        ops = raw_ops^
     var f = MappedFile(in_path)
     var kind = _detect_container(f.ptr(), f.size)
     if kind == "y4m":
@@ -555,7 +658,7 @@ def cmd_graph(expr_or_script: String, is_inline: Bool, width: Int, height: Int, 
                 print(c.format_dot() if dot else c.format_explain())
 
 
-def cmd_bench(threads: Int, frames: Int) raises:
+def cmd_bench(threads: Int, frames: Int, run_gpu: Bool = False) raises:
     print("Phoenix Built-In Steady-State Micro-Benchmark | logical_cpus=" + String(pal_cpu_count()) + " requested_threads=" + String(threads))
 
     # 1) 1080p YUV420p -> RGB24 (Int16 AVX2)
@@ -659,3 +762,77 @@ def cmd_bench(threads: Int, frames: Int) raises:
         + " lufs="
         + String(am.integrated_lufs)
     )
+
+    if run_gpu:
+        var ginfo = probe_gpu_device()
+        if not ginfo.available:
+            print("  [gpu_bench] skipped (no CUDA/NVRTC GPU detected)")
+            return
+        print("  GPU Device: " + ginfo.describe())
+        gpu_init_device(0)
+        var g_src = GpuVideoFrame(VideoFormat.yuv420p_bt709(), w, h)
+        var g_dst_yuv = GpuVideoFrame(VideoFormat.yuv420p_bt709(), 960, 540)
+        var g_dst_rgb = GpuVideoFrame(VideoFormat.rgb24_srgb(), w, h)
+        var grade_only = FusedVideoPlan(
+            0, 0, w, h, w, h, 2, RANGE_LIMITED, 2, RANGE_LIMITED,
+            PIX_RGB24, FILTER_BILINEAR, aff, GammaLut(0.92, 0.0, 1.0),
+        )
+        g_src.upload_from_host(src)
+        gpu_sync_stream()
+        # Warmup GPU kernels
+        execute_gpu_fused_vram(vplan, g_src, g_dst_yuv)
+        execute_gpu_fused_vram(grade_only, g_src, g_dst_rgb)
+        gpu_sync_stream()
+
+        var tg0 = pal_time_ns()
+        for _ in range(frames):
+            execute_gpu_fused_vram(vplan, g_src, g_dst_yuv)
+        gpu_sync_stream()
+        var dg_vram_l3 = Float64(pal_time_ns() - tg0) / 1e6
+        var fps_g1 = Float64(frames) * 1000.0 / dg_vram_l3
+        print(
+            "  [gpu_vram_fused_lanczos3_1080p] frames="
+            + String(frames)
+            + " ms="
+            + String(dg_vram_l3)
+            + " fps="
+            + String(fps_g1)
+            + " mpix_s="
+            + String(fps_g1 * Float64(1600 * 900) / 1e6)
+        )
+
+        var tg1 = pal_time_ns()
+        for _ in range(frames):
+            execute_gpu_fused_vram(grade_only, g_src, g_dst_rgb)
+        gpu_sync_stream()
+        var dg_vram_gr = Float64(pal_time_ns() - tg1) / 1e6
+        var fps_g2 = Float64(frames) * 1000.0 / dg_vram_gr
+        print(
+            "  [gpu_vram_fused_grade_1080p] frames="
+            + String(frames)
+            + " ms="
+            + String(dg_vram_gr)
+            + " fps="
+            + String(fps_g2)
+            + " mpix_s="
+            + String(fps_g2 * Float64(w * h) / 1e6)
+        )
+
+        # PCIe round-trip benchmark (H2D + GPU Lanczos3 + D2H)
+        var tg2 = pal_time_ns()
+        for _ in range(frames):
+            g_src.upload_from_host(src)
+            execute_gpu_fused_vram(vplan, g_src, g_dst_yuv)
+            g_dst_yuv.download_to_host(dst_yuv)
+        var dg_pcie = Float64(pal_time_ns() - tg2) / 1e6
+        var fps_g3 = Float64(frames) * 1000.0 / dg_pcie
+        print(
+            "  [gpu_pcie_roundtrip_lanczos3_1080p] frames="
+            + String(frames)
+            + " ms="
+            + String(dg_pcie)
+            + " fps="
+            + String(fps_g3)
+        )
+        keep(src)
+        keep(dst_yuv)

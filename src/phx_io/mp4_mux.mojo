@@ -619,3 +619,159 @@ def remux_ivf_to_mp4(in_path: String, out_path: String) raises -> Int:
     _write_faststart_mp4(out_path, tracks, "isom")
     keep(pkts)
     return n
+
+
+def build_visual_stsd_entry(
+    fourcc: String,
+    width: Int,
+    height: Int,
+    config_box_kind: String,
+    ref config_payload: List[UInt8],
+) -> List[UInt8]:
+    """Builds an ISO/IEC 14496-12 VisualSampleEntry (`av01`+`av1C` or `avc1`+`avcC`)."""
+    var cfg_box = List[UInt8]()
+    if config_box_kind.byte_length() == 4 and len(config_payload) > 0:
+        cfg_box = _wrap_box(config_box_kind, config_payload)
+    var entry_sz = 86 + len(cfg_box)
+    var stsd = BitWriter(entry_sz)
+    stsd.write_u32_be(UInt32(entry_sz))
+    stsd.write_ascii(fourcc)
+    for _ in range(6):
+        stsd.write_u8(0)
+    stsd.write_u8(0)
+    stsd.write_u8(1)  # data_reference_index = 1
+    for _ in range(16):
+        stsd.write_u8(0)
+    stsd.write_u8(UInt8((width >> 8) & 0xFF))
+    stsd.write_u8(UInt8(width & 0xFF))
+    stsd.write_u8(UInt8((height >> 8) & 0xFF))
+    stsd.write_u8(UInt8(height & 0xFF))
+    stsd.write_u32_be(0x00480000)  # 72 dpi
+    stsd.write_u32_be(0x00480000)
+    stsd.write_u32_be(0)
+    stsd.write_u8(0)
+    stsd.write_u8(1)  # frame_count = 1
+    for _ in range(32):
+        stsd.write_u8(0)
+    stsd.write_u8(0)
+    stsd.write_u8(24)  # depth = 24
+    stsd.write_u8(0xFF)
+    stsd.write_u8(0xFF)
+    if len(cfg_box) > 0:
+        _append_bytes(stsd, cfg_box)
+    return stsd^.into_bytes()
+
+
+def build_audio_stsd_entry(
+    fourcc: String,
+    sample_rate: Int,
+    channels: Int,
+    config_box_kind: String,
+    ref config_payload: List[UInt8],
+) -> List[UInt8]:
+    """Builds an ISO/IEC 14496-12 AudioSampleEntry (e.g., `Opus` + `dOps`)."""
+    var cfg_box = List[UInt8]()
+    if config_box_kind.byte_length() == 4 and len(config_payload) > 0:
+        cfg_box = _wrap_box(config_box_kind, config_payload)
+    var entry_sz = 36 + len(cfg_box)
+    var stsd = BitWriter(entry_sz)
+    stsd.write_u32_be(UInt32(entry_sz))
+    stsd.write_ascii(fourcc)
+    for _ in range(6):
+        stsd.write_u8(0)
+    stsd.write_u8(0)
+    stsd.write_u8(1)  # data_reference_index = 1
+    stsd.write_u32_be(0)
+    stsd.write_u32_be(0)
+    stsd.write_u8(UInt8((channels >> 8) & 0xFF))
+    stsd.write_u8(UInt8(channels & 0xFF))
+    stsd.write_u8(0)
+    stsd.write_u8(16)  # sampleSize = 16
+    stsd.write_u32_be(0)  # pre_defined + reserved
+    stsd.write_u32_be(UInt32(sample_rate) << 16)  # 16.16 fixed-point sample rate
+    if len(cfg_box) > 0:
+        _append_bytes(stsd, cfg_box)
+    return stsd^.into_bytes()
+
+
+struct Mp4EncodedTrack(Copyable, Movable):
+    """Owned encoded track (packets + sample timing + stsd) ready for Faststart MP4 muxing."""
+
+    var handler: String
+    var codec_fourcc: String
+    var timescale: UInt32
+    var width: Int
+    var height: Int
+    var stsd_entry: List[UInt8]
+    var samples: List[Mp4SampleRecord]
+    var payloads: List[BufferRef]
+    var payload_offsets: List[Int]
+
+    def __init__(
+        out self,
+        handler: String,
+        codec_fourcc: String,
+        timescale: UInt32,
+        width: Int,
+        height: Int,
+        var stsd_entry: List[UInt8],
+    ):
+        self.handler = handler
+        self.codec_fourcc = codec_fourcc
+        self.timescale = timescale
+        self.width = width
+        self.height = height
+        self.stsd_entry = stsd_entry^
+        self.samples = List[Mp4SampleRecord]()
+        self.payloads = List[BufferRef]()
+        self.payload_offsets = List[Int]()
+
+    def append_sample(
+        mut self,
+        var payload: BufferRef,
+        byte_len: Int,
+        dts: Int64,
+        pts: Int64,
+        duration: Int32,
+        is_keyframe: Bool,
+        byte_offset: Int = 0,
+    ):
+        self.samples.append(
+            Mp4SampleRecord(0, Int32(byte_len), dts, pts, duration, is_keyframe, 0, 0)
+        )
+        self.payloads.append(payload^)
+        self.payload_offsets.append(byte_offset)
+
+
+def write_encoded_faststart_mp4(
+    out_path: String,
+    ref encoded_tracks: List[Mp4EncodedTrack],
+    major_brand: String = "isom",
+) raises -> Int:
+    """Writes one or more newly encoded or copied tracks into a single-pass Faststart MP4."""
+    if len(encoded_tracks) == 0:
+        raise Error("Cannot write MP4 with zero tracks")
+    var mux_tracks = List[_MuxTrackData]()
+    var total_samples = 0
+    for ti in range(len(encoded_tracks)):
+        var mt = _MuxTrackData(
+            UInt32(ti + 1),
+            encoded_tracks[ti].handler,
+            encoded_tracks[ti].codec_fourcc,
+            encoded_tracks[ti].timescale,
+            encoded_tracks[ti].width,
+            encoded_tracks[ti].height,
+            encoded_tracks[ti].stsd_entry.copy(),
+        )
+        var ns = len(encoded_tracks[ti].samples)
+        for si in range(ns):
+            mt.samples.append(encoded_tracks[ti].samples[si])
+            mt.payload_addrs.append(
+                encoded_tracks[ti].payloads[si].data_addr()
+                + encoded_tracks[ti].payload_offsets[si]
+            )
+            total_samples += 1
+        mux_tracks.append(mt^)
+    _write_faststart_mp4(out_path, mux_tracks, major_brand)
+    keep(encoded_tracks)
+    return total_samples

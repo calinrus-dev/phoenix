@@ -14,13 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install clean-room BSD codec dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libdav1d-dev libsvtav1enc-dev libopus-dev
+          sudo apt-get install -y --no-install-recommends libopenh264-dev || true
       - name: Run static hygiene and layering gate
         run: python3 scripts/check_hygiene.py
       - name: Compile C11 PAL and run ASan/UBSan stress tests
         run: python3 scripts/build.py --test-pal
 
   mojo-build-and-test:
-    name: Mojo 1.2 Standalone Isolation, Tests & CLI Build
+    name: Mojo 1.2 Standalone Isolation, Codecs, Interop & CLI Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,15 +34,16 @@ jobs:
         with:
           cache: true
           activate-environment: true
-      - name: Ensure ffmpeg is installed for interop matrix
+      - name: Install clean-room codec dev libraries and ffmpeg for interop matrix
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
-      - name: Run full verification suite
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libdav1d-dev libsvtav1enc-dev libopus-dev ffmpeg
+          sudo apt-get install -y --no-install-recommends libopenh264-dev || true
+      - name: Run full 11-gate verification suite
         run: pixi run test
       - name: Build native phoenix CLI binary
         run: pixi run build
-      - name: Smoke-test compiled binary
-        run: ./build/phoenix --help
+      - name: Smoke-test compiled binary and detected devices
+        run: |
+          ./build/phoenix --help
+          ./build/phoenix devices

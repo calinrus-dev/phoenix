@@ -13,8 +13,9 @@ LAYER_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "phx_core": frozenset({"phx_core"}),
     "phx_io": frozenset({"phx_core", "phx_io"}),
     "phx_dsp": frozenset({"phx_core", "phx_dsp"}),
+    "phx_codec": frozenset({"phx_core", "phx_codec"}),
     "phx_graph": frozenset({"phx_core", "phx_dsp", "phx_graph"}),
-    "phx_cli": frozenset({"phx_core", "phx_io", "phx_dsp", "phx_graph", "phx_cli"}),
+    "phx_cli": frozenset({"phx_core", "phx_io", "phx_dsp", "phx_codec", "phx_graph", "phx_cli"}),
 }
 
 HARD_LINE_CAP = 850

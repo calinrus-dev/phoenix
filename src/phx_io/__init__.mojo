@@ -13,7 +13,15 @@ from .bitstream import (
 )
 from .ivf import IvfInfo, IvfReader, IvfWriter, parse_ivf_header
 from .mp4_demux import Mp4DemuxTrack, Mp4Demuxer, Mp4SampleRecord
-from .mp4_mux import remux_ivf_to_mp4, remux_mp4_to_ivf, remux_mp4_to_mp4
+from .mp4_mux import (
+    Mp4EncodedTrack,
+    build_audio_stsd_entry,
+    build_visual_stsd_entry,
+    remux_ivf_to_mp4,
+    remux_mp4_to_ivf,
+    remux_mp4_to_mp4,
+    write_encoded_faststart_mp4,
+)
 from .mp4_probe import (
     Mp4BoxEntry,
     Mp4ProbeResult,

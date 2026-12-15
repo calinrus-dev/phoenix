@@ -1,7 +1,7 @@
-"""Phoenix CLI entrypoint (`phoenix probe | run | remux | validate | graph | bench`)."""
+"""Phoenix CLI entrypoint (`phoenix probe | validate | remux | transcode | run | graph | devices | bench`)."""
 
 from std.sys import argv
-from phx_core import pal_exit, pal_pool_shutdown, pal_write_stderr
+from phx_core import pal_exit, pal_gpu_shutdown, pal_pool_shutdown, pal_write_stderr
 from phx_cli.commands import (
     cmd_bench,
     cmd_graph,
@@ -10,26 +10,34 @@ from phx_cli.commands import (
     cmd_run_script,
 )
 from phx_cli.container_cmds import cmd_remux, cmd_validate
+from phx_cli.transcode_cmd import cmd_devices, cmd_transcode
 
 
 def print_help():
-    print("Phoenix 0.2.0 — Clean-room data-oriented multimedia engine in Mojo 1.2")
+    print("Phoenix 0.3.0 — Clean-room data-oriented multimedia engine in Mojo 1.2")
     print("")
     print("Usage:")
+    print("  phoenix devices [--json]")
     print("  phoenix probe <file> [--json] [--boxes]")
     print("  phoenix validate <file>")
     print("  phoenix remux <input> -o <output> [--track ID] [--trim START..END]")
-    print('  phoenix run <input> -p "<expr>" [-o <output>] [--explain] [--dry-run] [--threads N]')
+    print(
+        '  phoenix transcode <input> -o <output> [--vcodec av1|h264] [--acodec opus|copy|none]'
+        ' [--preset N] [--crf N] [--bitrate 2000k] [--abitrate 128k] [-p "<expr>"] [--gpu] [-t N]'
+    )
+    print(
+        '  phoenix run <input> -p "<expr>" [-o <output>] [--gpu] [--explain] [--dry-run] [--threads N]'
+    )
     print("  phoenix run <pipeline.phx> [--explain] [--dry-run] [--threads N]")
     print('  phoenix graph (<pipeline.phx> | -p "<expr>") [--size WxH] [--dot]')
-    print("  phoenix bench [--threads N] [--frames N]")
+    print("  phoenix bench [--threads N] [--frames N] [--gpu]")
     print("")
     print("Examples:")
-    print("  phoenix probe clip.mp4 --boxes")
-    print("  phoenix validate clip.mp4")
+    print("  phoenix devices")
+    print("  phoenix transcode clip.mp4 -o av1_720p.mp4 --vcodec av1 --preset 8 --crf 30 --gpu \\")
+    print('    -p "to_rgb(matrix=bt709,range=limited) |> scale(1280x720,filter=lanczos3) |> grade(gain=1.08,gamma=1.05) |> to_yuv420(matrix=bt709,range=limited)"')
+    print("  phoenix transcode song.wav -o song_opus.mp4 --acodec opus --abitrate 128k")
     print("  phoenix remux clip.mp4 -o web_faststart.mp4 --trim 1.0..5.0")
-    print("  phoenix remux av1.ivf -o av1.mp4")
-    print('  phoenix run in.y4m -o out.y4m -p "crop(x=160,y=90,w=1600,h=900) |> to_rgb(matrix=bt709,range=limited) |> grade(gain=1.15,gamma=0.92) |> scale(960x540,filter=lanczos3) |> to_yuv420(matrix=bt709,range=limited)" --explain')
 
 
 def _dispatch() raises:
@@ -45,7 +53,18 @@ def _dispatch() raises:
         return
 
     if cmd == "--version" or cmd == "-V":
-        print("phoenix 0.2.0 (Mojo 1.2)")
+        print("phoenix 0.3.0 (Mojo 1.2)")
+        return
+
+    if cmd == "devices":
+        var as_json = False
+        for i in range(2, argc):
+            var a = String(args[i])
+            if a == "--json":
+                as_json = True
+            else:
+                raise Error("Unknown flag for phoenix devices: " + a)
+        cmd_devices(as_json)
         return
 
     if cmd == "probe":
@@ -95,6 +114,80 @@ def _dispatch() raises:
         cmd_remux(in_path, out_path, track_id, trim_spec)
         return
 
+    if cmd == "transcode":
+        if argc < 3:
+            raise Error("phoenix transcode requires an input file path and -o <output>")
+        var in_path = String(args[2])
+        var out_path = String("")
+        var vcodec = String("")
+        var acodec = String("")
+        var pipe_expr = String("")
+        var use_gpu = False
+        var preset = 8
+        var crf = 32
+        var bitrate_spec = String("2000k")
+        var abitrate_spec = String("128k")
+        var keyint = 0
+        var threads = 0
+        var max_frames = 0
+        var i = 3
+        while i < argc:
+            var a = String(args[i])
+            if (a == "-o" or a == "--output") and i + 1 < argc:
+                out_path = String(args[i + 1])
+                i += 2
+            elif a == "--vcodec" and i + 1 < argc:
+                vcodec = String(args[i + 1])
+                i += 2
+            elif a == "--acodec" and i + 1 < argc:
+                acodec = String(args[i + 1])
+                i += 2
+            elif (a == "-p" or a == "--pipe") and i + 1 < argc:
+                pipe_expr = String(args[i + 1])
+                i += 2
+            elif a == "--gpu":
+                use_gpu = True
+                i += 1
+            elif a == "--preset" and i + 1 < argc:
+                preset = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--crf" and i + 1 < argc:
+                crf = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--bitrate" and i + 1 < argc:
+                bitrate_spec = String(args[i + 1])
+                i += 2
+            elif a == "--abitrate" and i + 1 < argc:
+                abitrate_spec = String(args[i + 1])
+                i += 2
+            elif a == "--keyint" and i + 1 < argc:
+                keyint = Int(String(args[i + 1]))
+                i += 2
+            elif (a == "-t" or a == "--threads") and i + 1 < argc:
+                threads = Int(String(args[i + 1]))
+                i += 2
+            elif a == "--max-frames" and i + 1 < argc:
+                max_frames = Int(String(args[i + 1]))
+                i += 2
+            else:
+                raise Error("Unknown flag for phoenix transcode: " + a)
+        cmd_transcode(
+            in_path,
+            out_path,
+            vcodec,
+            acodec,
+            pipe_expr,
+            use_gpu,
+            preset,
+            crf,
+            bitrate_spec,
+            abitrate_spec,
+            keyint,
+            threads,
+            max_frames,
+        )
+        return
+
     if cmd == "run":
         if argc < 3:
             raise Error("phoenix run requires an input file or .phx script")
@@ -103,6 +196,7 @@ def _dispatch() raises:
         var pipe_expr = String("")
         var explain = False
         var dry_run = False
+        var force_gpu = False
         var threads = 0
         var i = 3
         while i < argc:
@@ -116,6 +210,9 @@ def _dispatch() raises:
             elif (a == "-t" or a == "--threads") and i + 1 < argc:
                 threads = Int(String(args[i + 1]))
                 i += 2
+            elif a == "--gpu":
+                force_gpu = True
+                i += 1
             elif a == "--explain":
                 explain = True
                 i += 1
@@ -130,7 +227,7 @@ def _dispatch() raises:
         else:
             if pipe_expr.byte_length() == 0:
                 raise Error("phoenix run requires -p/--pipe expression (or a .phx script file)")
-            cmd_run_inline(input_arg, out_path, pipe_expr, explain, dry_run, threads)
+            cmd_run_inline(input_arg, out_path, pipe_expr, explain, dry_run, threads, force_gpu)
         return
 
     if cmd == "graph":
@@ -166,6 +263,7 @@ def _dispatch() raises:
     if cmd == "bench":
         var threads = 0
         var frames = 30
+        var run_gpu = False
         var i = 2
         while i < argc:
             var a = String(args[i])
@@ -175,9 +273,12 @@ def _dispatch() raises:
             elif (a == "-n" or a == "--frames") and i + 1 < argc:
                 frames = Int(String(args[i + 1]))
                 i += 2
+            elif a == "--gpu":
+                run_gpu = True
+                i += 1
             else:
                 raise Error("Unknown flag for phoenix bench: " + a)
-        cmd_bench(threads, frames)
+        cmd_bench(threads, frames, run_gpu)
         return
 
     raise Error("Unknown subcommand '" + cmd + "' (run `phoenix --help`)")
@@ -186,7 +287,10 @@ def _dispatch() raises:
 def main():
     try:
         _dispatch()
+        pal_gpu_shutdown()
         pal_pool_shutdown()
     except e:
+        pal_gpu_shutdown()
+        pal_pool_shutdown()
         pal_write_stderr("error: " + String(e) + "\n")
         pal_exit(1)

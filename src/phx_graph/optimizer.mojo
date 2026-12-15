@@ -57,6 +57,7 @@ struct CompiledVideoPipeline(Movable):
     var affine_collapsed_count: Int
     var crop_folded_zero_copy: Bool
     var fast_int16_rgb_only: Bool
+    var uses_gpu: Bool
     var opt_log: List[String]
     var edge_log: List[String]
 
@@ -73,6 +74,7 @@ struct CompiledVideoPipeline(Movable):
         affine_collapsed_count: Int,
         crop_folded_zero_copy: Bool,
         fast_int16_rgb_only: Bool,
+        uses_gpu: Bool,
         var opt_log: List[String],
         var edge_log: List[String],
     ):
@@ -87,6 +89,7 @@ struct CompiledVideoPipeline(Movable):
         self.affine_collapsed_count = affine_collapsed_count
         self.crop_folded_zero_copy = crop_folded_zero_copy
         self.fast_int16_rgb_only = fast_int16_rgb_only
+        self.uses_gpu = uses_gpu
         self.opt_log = opt_log^
         self.edge_log = edge_log^
 
@@ -131,7 +134,9 @@ struct CompiledVideoPipeline(Movable):
                 + String(RING_SLOTS)
                 + " horizontal-scaled rows)\n"
             )
-        if self.fast_int16_rgb_only:
+        if self.uses_gpu:
+            out += "  Kernel dispatch:                 CUDA/NVRTC Fused GPU Pipeline (DeviceGPU VRAM)\n"
+        elif self.fast_int16_rgb_only:
             out += "  Kernel dispatch:                 Tier-2 Int16 AVX2 fixed-point (Q6/Q7 -> Q5)\n"
         else:
             out += (
@@ -155,11 +160,14 @@ def compile_video_pipeline(
     input_w: Int,
     input_h: Int,
     ref ops: List[PipelineOp],
+    require_host_output: Bool = True,
 ) raises -> CompiledVideoPipeline:
     """Validates color/memory domains and fuses a video op sequence into one FusedVideoPlan."""
     var cur_fmt = input_format
     var cur_w = input_w
     var cur_h = input_h
+    var ran_gpu_op = False
+    var ran_host_op = False
 
     var crop_x: Int = 0
     var crop_y: Int = 0
@@ -205,14 +213,29 @@ def compile_video_pipeline(
             edge_log.append("[" + String(i + 1) + "] to_host -> " + cur_fmt.describe())
             continue
 
-        # Enforce strict explicit MemoryDomain invariant: never implicitly copy DeviceGPU -> HostLinear!
-        if cur_fmt.domain != DOMAIN_HOST_LINEAR:
+        # Track compute execution domain (ops may run in HostLinear CPU SIMD or DeviceGPU CUDA).
+        if cur_fmt.domain == DOMAIN_DEVICE_GPU:
+            if ran_host_op:
+                raise Error(
+                    "MemoryDomain error at stage '"
+                    + op.name
+                    + "': cannot mix CPU and GPU compute ops in a single fused stage without an explicit split"
+                )
+            ran_gpu_op = True
+        elif cur_fmt.domain == DOMAIN_HOST_LINEAR:
+            if ran_gpu_op:
+                raise Error(
+                    "MemoryDomain error at stage '"
+                    + op.name
+                    + "': cannot mix GPU and CPU compute ops in a single fused stage"
+                )
+            ran_host_op = True
+        else:
             raise Error(
                 "MemoryDomain error at stage '"
                 + op.name
-                + "': edge is in "
+                + "': unsupported compute domain "
                 + domain_name(cur_fmt.domain)
-                + " but CPU SIMD stage requires HostLinear — implicit PCIe transfer is forbidden; insert to_host() explicitly"
             )
 
         if op.kind == OP_CROP:
@@ -241,7 +264,8 @@ def compile_video_pipeline(
                 raise Error("Color domain error at " + op.name + "(): input edge is already " + pixel_format_name(cur_fmt.pixel_format))
             src_matrix = op.matrix
             src_range = op.color_range
-            cur_fmt = VideoFormat.rgba_srgb() if op.target_pix_fmt == PIX_RGBA else VideoFormat.rgb24_srgb()
+            var dom = cur_fmt.domain
+            cur_fmt = VideoFormat.rgba_srgb(dom) if op.target_pix_fmt == PIX_RGBA else VideoFormat.rgb24_srgb(dom)
         elif op.kind == OP_GRADE:
             if not cur_fmt.is_rgb():
                 raise Error(
@@ -283,11 +307,20 @@ def compile_video_pipeline(
                 raise Error("to_yuv420() requires even dimensions")
             dst_matrix = op.matrix
             dst_range = op.color_range
-            cur_fmt = VideoFormat.yuv420p_bt709(dst_range)
+            var dom = cur_fmt.domain
+            cur_fmt = VideoFormat.yuv420p_bt709(dst_range, domain=dom)
             cur_fmt.color_matrix = dst_matrix
 
         edge_log.append(
             "[" + String(i + 1) + "] " + op.name + " -> " + String(cur_w) + "x" + String(cur_h) + " " + cur_fmt.describe()
+        )
+
+    # Enforce strict explicit MemoryDomain invariant at host sinks: never silently insert PCIe download!
+    if require_host_output and cur_fmt.domain != DOMAIN_HOST_LINEAR:
+        raise Error(
+            "MemoryDomain error: output edge remains in "
+            + domain_name(cur_fmt.domain)
+            + " but host sink requires HostLinear — implicit PCIe transfer is forbidden; insert to_host() explicitly"
         )
 
     if affine_count >= 2:
@@ -296,16 +329,26 @@ def compile_video_pipeline(
             + " adjacent unclamped linear RGB ops collapsed into 1 AffineRgb3x4 matrix"
         )
     if gamma < 0.999999 or gamma > 1.000001 or clamp_min > 0.0 or clamp_max < 1.0:
-        opt_log.append("Non-linear gamma/clamp fused as register-resident AVX2 degree-4 Chebyshev SIMD polynomial (0 B LUT)")
+        if ran_gpu_op:
+            opt_log.append("Non-linear gamma/clamp fused into GPU CUDA SFU pipeline (zero LUT)")
+        else:
+            opt_log.append("Non-linear gamma/clamp fused as register-resident AVX2 degree-4 Chebyshev SIMD polynomial (0 B LUT)")
 
     var fast_int16_rgb_only = (
-        cur_fmt.pixel_format == PIX_RGB24
+        (not ran_gpu_op)
+        and cur_fmt.pixel_format == PIX_RGB24
         and affine.is_identity
         and not seen_nonlinear_barrier
         and (crop_w == out_w)
         and (crop_h == out_h)
     )
-    if fast_int16_rgb_only:
+    if ran_gpu_op:
+        opt_log.append(
+            "Dispatched CUDA/NVRTC Fused GPU Pipeline ("
+            + String(len(ops))
+            + " stages fused on DeviceGPU VRAM)"
+        )
+    elif fast_int16_rgb_only:
         opt_log.append(
             "Dispatched Tier-2 overflow-proof Int16 AVX2 YUV420p->RGB24 kernel ("
             + color_matrix_name(src_matrix)
@@ -349,6 +392,7 @@ def compile_video_pipeline(
         affine_count,
         crop_folded,
         fast_int16_rgb_only,
+        ran_gpu_op,
         opt_log^,
         edge_log^,
     )

@@ -11,6 +11,7 @@ from phx_core import (
     RANGE_LIMITED,
     VideoFormat,
     VideoFrame,
+    pal_gpu_shutdown,
     pal_pool_shutdown,
 )
 from phx_dsp import (
@@ -22,8 +23,10 @@ from phx_dsp import (
     FusedAudioPlan,
     FusedVideoPlan,
     GammaLut,
+    GpuPipelineRunner,
     execute_fused_audio_f32,
     execute_fused_yuv420_pipeline,
+    probe_gpu_device,
     yuv420p_to_rgb24_fast,
     yuv_to_rgb_f64_ref,
     yuv_to_rgb_i16_simd,
@@ -184,9 +187,102 @@ def test_audio_bs1770_lufs_calibration() raises:
     assert_almost_equal(m2.integrated_lufs, -9.0, atol=0.15)
 
 
+def test_gpu_fused_accuracy_and_dlpack() raises -> String:
+    var ginfo = probe_gpu_device()
+    if not ginfo.available:
+        return "GPU=unavailable(CPU-only)"
+    var sw = 192
+    var sh = 108
+    var dw = 128
+    var dh = 72
+    var src = VideoFrame(VideoFormat.yuv420p_bt709(), sw, sh)
+    var py = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=src.plane_addr(0))
+    var pu = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=src.plane_addr(1))
+    var pv = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=src.plane_addr(2))
+    for y in range(sh):
+        for x in range(sw):
+            py[unsafe_offset=y * src.p0.stride + x] = UInt8(24 + ((x * 180) // sw + (y * 40) // sh) % 200)
+    for y in range(sh // 2):
+        for x in range(sw // 2):
+            pu[unsafe_offset=y * src.p1.stride + x] = UInt8(80 + (x * 96) // (sw // 2))
+            pv[unsafe_offset=y * src.p2.stride + x] = UInt8(96 + (y * 80) // (sh // 2))
+    keep(src)
+
+    var aff = AffineRgb3x4.from_grade(1.06, 0.01, 1.05)
+    var plan = FusedVideoPlan(
+        0, 0, sw, sh, dw, dh,
+        MATRIX_BT709, RANGE_LIMITED, MATRIX_BT709, RANGE_LIMITED,
+        PIX_RGB24, FILTER_LANCZOS3, aff, GammaLut(1.12, 0.0, 1.0),
+    )
+    var dst_cpu = VideoFrame(VideoFormat.rgb24_srgb(), dw, dh)
+    var dst_gpu = VideoFrame(VideoFormat.rgb24_srgb(), dw, dh)
+    execute_fused_yuv420_pipeline(
+        src.plane_addr(0), src.p0.stride, src.plane_addr(1), src.plane_addr(2), src.p1.stride,
+        dst_cpu, plan, 2,
+    )
+    keep(src)
+
+    var runner = GpuPipelineRunner(
+        VideoFormat.yuv420p_bt709(), sw, sh, VideoFormat.rgb24_srgb(), dw, dh
+    )
+    runner.process_frame(plan, src, dst_gpu)
+
+    # Verify zero-copy kDLCUDA DLPack v1.0 export on VRAM destination frame.
+    var dlp = runner.dst_gpu.plane_dlpack_cuda(0)
+    assert_true(dlp.is_valid())
+    dlp.release()
+
+    var p_cpu = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_cpu.plane_addr(0))
+    var p_gpu = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_gpu.plane_addr(0))
+    var abs_sum: Int = 0
+    for y in range(dh):
+        for x in range(dw * 3):
+            var d = Int(p_cpu[unsafe_offset=y * dst_cpu.p0.stride + x]) - Int(p_gpu[unsafe_offset=y * dst_gpu.p0.stride + x])
+            abs_sum += -d if d < 0 else d
+    keep(dst_cpu)
+    keep(dst_gpu)
+    var mae = Float64(abs_sum) / Float64(dw * dh * 3)
+    assert_true(mae < 2.0)
+
+    # Also verify YUV420p -> YUV420p scaled + graded GPU output!
+    var plan_yuv = FusedVideoPlan(
+        0, 0, sw, sh, dw, dh,
+        MATRIX_BT709, RANGE_LIMITED, MATRIX_BT709, RANGE_LIMITED,
+        PIX_YUV420P, FILTER_LANCZOS3, aff, GammaLut(1.12, 0.0, 1.0),
+    )
+    var dst_yuv_cpu = VideoFrame(VideoFormat.yuv420p_bt709(), dw, dh)
+    var dst_yuv_gpu = VideoFrame(VideoFormat.yuv420p_bt709(), dw, dh)
+    execute_fused_yuv420_pipeline(
+        src.plane_addr(0), src.p0.stride, src.plane_addr(1), src.plane_addr(2), src.p1.stride,
+        dst_yuv_cpu, plan_yuv, 2,
+    )
+    keep(src)
+    var runner_yuv = GpuPipelineRunner(
+        VideoFormat.yuv420p_bt709(), sw, sh, VideoFormat.yuv420p_bt709(), dw, dh
+    )
+    runner_yuv.process_frame(plan_yuv, src, dst_yuv_gpu)
+    var yc = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_yuv_cpu.plane_addr(0))
+    var yg = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_yuv_gpu.plane_addr(0))
+    var y_sum: Int = 0
+    for y in range(dh):
+        for x in range(dw):
+            var d = Int(yc[unsafe_offset=y * dst_yuv_cpu.p0.stride + x]) - Int(yg[unsafe_offset=y * dst_yuv_gpu.p0.stride + x])
+            y_sum += -d if d < 0 else d
+    keep(dst_yuv_cpu)
+    keep(dst_yuv_gpu)
+    var y_mae = Float64(y_sum) / Float64(dw * dh)
+    assert_true(y_mae < 2.0)
+    return "GPU=" + ginfo.name + "(MAE_rgb=" + String(mae) + ",MAE_y=" + String(y_mae) + ",kDLCUDA=ok)"
+
+
 def main() raises:
     test_int16_yuv_rgb_no_overflow_corners()
     test_fused_video_determinism_1t_vs_mt()
     test_audio_bs1770_lufs_calibration()
+    var gpu_note = test_gpu_fused_accuracy_and_dlpack()
+    pal_gpu_shutdown()
     pal_pool_shutdown()
-    print("PASS test_dsp | Int16 [0..255]^3 zero-overflow (MAE<=1), fused Lanczos3 1T==MT bit-exact, BS.1770-4 LUFS")
+    print(
+        "PASS test_dsp | Int16 [0..255]^3 zero-overflow (MAE<=1), fused Lanczos3 1T==MT bit-exact, BS.1770-4 LUFS, "
+        + gpu_note
+    )

@@ -17,6 +17,15 @@ from .color_math import (
     yuv_to_rgb_f64_ref,
     yuv_to_rgb_i16_simd,
 )
+from .gpu_pipeline import (
+    GpuDeviceInfo,
+    GpuPipelineRunner,
+    GpuVideoFrame,
+    execute_gpu_fused_vram,
+    gpu_init_device,
+    gpu_sync_stream,
+    probe_gpu_device,
+)
 from .resampler import FILTER_BILINEAR, FILTER_LANCZOS3, ResamplePlan1D
 from .strip_engine import (
     RING_SLOTS,

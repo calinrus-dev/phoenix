@@ -11,30 +11,32 @@ Phoenix is a clean-room, data-oriented multimedia engine written in **Mojo 1.2**
 Every package compiles and passes tests in isolation with only its declared dependencies (`python3 scripts/check_standalone.py`):
 
 ```text
-pal/ (C11 static archive: atomic strip pool, mmap/buffered I/O, 64B alloc)
+pal/ (C11 static archive: phx_pal.c + phx_gpu.c + phx_codecs.c)
   |
   v  [Single FFI boundary: src/phx_core/pal.mojo]
 +------------+
 |  phx_core  |  Rational64 (Int128), VideoFormat (6 fields), AudioFormat,
-+------------+  CoW BufferPool, Frame, Packet, SideData, DLPack v1.0
-   ^      ^
-   |      +--------------------+
-   |                           |
-+----------+              +---------+
-|  phx_io  |              | phx_dsp |  Overflow-proof Int16/F32 SIMD YUV<->RGB,
-+----------+              +---------+  L1 strip fusion engine, transposed AVX2
- BitReader/Writer,         ^           Bilinear/Lanczos3 resampler, Chebyshev
- Y4M, WAV, IVF, AV1/AV2    |           AVX2 gamma, F64 Biquad & BS.1770-4 LUFS
- OBU, MP4/CMAF Demux/Mux   |
-   ^            +-----------+
-   |            | phx_graph |  Typed DAG IR, .phx & pipe parser, algebraic
-   |            +-----------+  optimizer, domain checker, --explain, executor
-   |                 ^
-   +--------+--------+
-            |
-       +---------+
-       | phx_cli |  Human-first CLI: probe, run, remux, validate, graph, bench
-       +---------+
++------------+  CoW BufferRef, GpuBufferRef, Frame, Packet, SideData, DLPack v1.0
+   ^      ^                 ^
+   |      +--------+        +-----------------------+
+   |               |                                |
++----------+  +---------+                    +-----------+
+|  phx_io  |  | phx_dsp |                    | phx_codec |
++----------+  +---------+                    +-----------+
+ BitReader/     Int16/F32 SIMD YUV<->RGB,     Clean-room BSD codecs:
+ Writer, Y4M,   L1 strip fusion, AVX2 FIR,    AV1 (dav1d / SVT-AV1),
+ WAV, IVF, OBU, Chebyshev gamma, CUDA/NVRTC   H.264 (OpenH264 + avcC),
+ MP4/CMAF Mux   GPU fused pipeline + kDLCUDA  Opus (libopus + dOps)
+   ^               ^                                ^
+   |          +-----------+                         |
+   |          | phx_graph |  Typed DAG IR, .phx & pipe parser, algebraic
+   |          +-----------+  optimizer, Host/GPU domain checker, --explain
+   |               ^                                |
+   +-------+-------+--------------------------------+
+           |
+      +---------+
+      | phx_cli |  probe, validate, remux, transcode, run, graph, devices, bench
+      +---------+
 ```
 
 ## Core Design Pillars
@@ -74,4 +76,14 @@ Standalone Mojo 1.2 (`std.mojoc`) ships without the multi-gigabyte `max` acceler
 
 - **ISOBMFF / MP4 & Fragmented CMAF Demuxer (`mp4_demux.mojo`):** Zero-copy `mmap` parser supporting classic sample tables (`stts`, `ctts` v0/v1, `stsc`, `stsz`, `stco`/`co64`, `stss`, `elst`, verbatim `stsd` preservation) and fragmented CMAF (`mvex`/`trex`, `moof`/`traf`/`tfhd`/`tfdt`/`trun`) with direct MoQ `(group_id, object_id)` GOP mapping. Enforces box recursion depth caps (`<= 16`), sample count OOM limits (`<= 10_000_000`), and strict slice bounds checking.
 - **Single-Pass Web Faststart MP4 Muxer & Remuxer (`mp4_mux.mojo`):** Emits streaming-ready `ftyp -> moov -> mdat` layout in a single file write with automatic `co64` promotion beyond 4 GiB, track filtering (`--track`), keyframe-aligned lossless trimming (`--trim`), fragmented CMAF defragmentation, and lossless `MP4 <-> IVF` conversion.
-- **AV1 / AV2 OBU Parser (`obu.mojo`):** Bounds-checked LEB128 OBU iterator parsing `SEQUENCE_HEADER`, `FRAME`, and `FRAME_HEADER` units and synthesizing valid ISO BMFF `av1C` boxes without external codec libraries.
+### 5. Clean-Room Bitstream Codecs & Streaming Transcoder (`phx_codec` + `phx_cli`)
+
+- **Zero `libav*`, BSD-2 / BSD-3 Licensed Backends (`pal/phx_codecs.c` + `src/phx_codec/`):** Conditionally detected via `pkg-config` at build time so Phoenix stays cleanly dual-licensed (`MIT OR Apache-2.0`) and portable across Linux distributions:
+  - **AV1:** `libdav1d` decoder (8-bit zero-copy views + 10/12-bit rounded downshift) and `libSvtAv1Enc` encoder (version-guarded for SVT-AV1 1.x–4.x, exporting raw Sequence Header OBU for ISO BMFF `av1C`).
+  - **H.264/AVC:** `libopenh264` decoder & encoder paired with a pure-Mojo Annex-B ↔ MP4 AVCC converter and ISO/IEC 14496-15 `avcC` SPS/PPS box parser/builder (`src/phx_codec/h264_nal.mojo`).
+  - **Opus Audio:** `libopus` Float32 decoder & encoder with ISO BMFF `dOps` box synthesis (`src/phx_codec/audio_codec.mojo`).
+- **O(1)-RAM Streaming Transcode Engine (`src/phx_cli/transcode_cmd.mojo`):** Streams `demux -> decode -> fused CPU AVX2 or CUDA GPU filter (single reused frame buffer) -> encode -> Faststart MP4/IVF/Y4M/WAV` with optional lossless audio passthrough (`--acodec copy`).
+
+### 6. Runtime-Loaded GPU Compute (`pal/phx_gpu.c` + `src/phx_dsp/gpu_pipeline.mojo`)
+
+- Dynamically loads `libcuda.so.1` and `libnvrtc.so` via `dlopen` (degrading cleanly on CPU-only hosts), retains the CUDA primary context for zero-copy `kDLCUDA` DLPack v1.0 export, caches SM-specific PTX on disk keyed by an FNV-1a kernel source hash, and executes full fused video pipelines (including 2-pass separable Bilinear/Lanczos3 + 3x4 affine grade + clamp + gamma) entirely inside VRAM.

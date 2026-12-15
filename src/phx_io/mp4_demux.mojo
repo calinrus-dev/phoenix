@@ -673,3 +673,15 @@ struct Mp4Demuxer(Movable):
     def sample_data_addr(self, track_idx: Int, sample_idx: Int) -> Int:
         """Zero-copy direct mmap pointer for lossless remuxing without packet allocation."""
         return self.file.data_addr + Int(self.tracks[track_idx].samples[sample_idx].file_offset)
+
+    def find_video_track(self) -> Int:
+        for i in range(len(self.tracks)):
+            if self.tracks[i].handler == "vide" and len(self.tracks[i].samples) > 0:
+                return i
+        return -1
+
+    def find_audio_track(self) -> Int:
+        for i in range(len(self.tracks)):
+            if self.tracks[i].handler == "soun" and len(self.tracks[i].samples) > 0:
+                return i
+        return -1

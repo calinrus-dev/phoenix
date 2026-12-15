@@ -169,6 +169,102 @@ def main() -> int:
             assert mp4_top_level_boxes(wrapped_mp4).index("moov") < mp4_top_level_boxes(wrapped_mp4).index("mdat")
             checked.append("AV1 MP4->IVF->MP4(av1C+OBU)")
 
+        # 5) Real v0.3 Transcoding Matrix (guarded dynamically by `phoenix devices --json`)
+        dev_info = json.loads(run_cmd([str(BIN), "devices", "--json"]).stdout)
+        codecs = dev_info["codecs"]
+        gpu_avail = bool(dev_info["gpu"]["available"])
+
+        # 5a) H.264(B-frames)+AAC MP4 -> AV1+AAC Faststart MP4 with fused Lanczos3 + Grade!
+        if codecs.get("openh264") and codecs.get("svt_av1"):
+            av1_trans = td / "transcoded_av1_aac.mp4"
+            pipe = (
+                "to_rgb(matrix=bt709, range=limited) "
+                "|> scale(256x144, filter=lanczos3) "
+                "|> grade(gain=1.08, gamma=1.05) "
+                "|> to_yuv420(matrix=bt709, range=limited)"
+            )
+            rt = run_cmd([
+                str(BIN), "transcode", str(h264_mp4), "-o", str(av1_trans),
+                "--vcodec", "av1", "--acodec", "copy",
+                "--preset", "10", "--crf", "32", "-p", pipe, "--max-frames", "30",
+            ])
+            assert "DONE transcode | mp4->mp4(av1 faststart) tracks=2" in rt.stdout
+            assert mp4_top_level_boxes(av1_trans).index("moov") < mp4_top_level_boxes(av1_trans).index("mdat")
+            info_tr = verify_ffmpeg_decodes_cleanly(av1_trans)
+            assert info_tr["streams"][0]["codec_name"] == "av1"
+            assert info_tr["streams"][0]["width"] == 256
+            assert info_tr["streams"][0]["height"] == 144
+            assert info_tr["streams"][1]["codec_name"] == "aac"
+            checked.append("H.264+AAC->AV1+AAC(CPU fused Lanczos3+Grade)")
+
+            # 5b) Same real transcode with RTX GPU filter acceleration!
+            if gpu_avail:
+                av1_gpu = td / "transcoded_av1_gpu.mp4"
+                rg = run_cmd([
+                    str(BIN), "transcode", str(h264_mp4), "-o", str(av1_gpu),
+                    "--vcodec", "av1", "--acodec", "copy", "--gpu",
+                    "--preset", "10", "--crf", "32", "-p", pipe, "--max-frames", "30",
+                ])
+                assert "gpu=yes" in rg.stdout
+                info_gpu = verify_ffmpeg_decodes_cleanly(av1_gpu)
+                assert info_gpu["streams"][0]["codec_name"] == "av1"
+                assert info_gpu["streams"][0]["width"] == 256
+                checked.append("H.264+AAC->AV1+AAC(RTX GPU fused Lanczos3+Grade)")
+
+            # 5c) AV1 MP4 -> H.264 Faststart MP4 (dav1d decode -> OpenH264 encode + avcC!)
+            if codecs.get("dav1d"):
+                h264_out = td / "av1_to_h264.mp4"
+                rh = run_cmd([
+                    str(BIN), "transcode", str(av1_trans), "-o", str(h264_out),
+                    "--vcodec", "h264", "--acodec", "copy", "--bitrate", "800k",
+                ])
+                assert "DONE transcode | mp4->mp4(h264 faststart) tracks=2" in rh.stdout
+                info_h = verify_ffmpeg_decodes_cleanly(h264_out)
+                assert info_h["streams"][0]["codec_name"] == "h264"
+                assert info_h["streams"][1]["codec_name"] == "aac"
+                checked.append("AV1+AAC->H.264+AAC(dav1d+OpenH264+avcC)")
+
+        # 5d) Y4M -> AV1 Faststart MP4 -> Y4M decode roundtrip (runs even on CI without OpenH264!)
+        if codecs.get("svt_av1") and codecs.get("dav1d"):
+            src_y4m = td / "src_raw.y4m"
+            run_cmd([
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc2=size=256x144:rate=24:duration=1",
+                "-pix_fmt", "yuv420p", str(src_y4m),
+            ])
+            y4m_av1_mp4 = td / "y4m_to_av1.mp4"
+            run_cmd([
+                str(BIN), "transcode", str(src_y4m), "-o", str(y4m_av1_mp4),
+                "--vcodec", "av1", "--preset", "10", "--crf", "30",
+            ])
+            info_ya = verify_ffmpeg_decodes_cleanly(y4m_av1_mp4)
+            assert info_ya["streams"][0]["codec_name"] == "av1"
+            back_y4m = td / "av1_to_y4m.y4m"
+            run_cmd([str(BIN), "transcode", str(y4m_av1_mp4), "-o", str(back_y4m)])
+            verify_ffmpeg_decodes_cleanly(back_y4m)
+            checked.append("Y4M->AV1-MP4(SVT-AV1)->Y4M(dav1d)")
+
+        # 5e) WAV -> Opus Faststart MP4 (dOps) -> WAV decode roundtrip!
+        if codecs.get("opus"):
+            src_wav = td / "tone_48k.wav"
+            run_cmd([
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+                "-ac", "2", "-c:a", "pcm_f32le", str(src_wav),
+            ])
+            opus_mp4 = td / "tone_opus.mp4"
+            run_cmd([
+                str(BIN), "transcode", str(src_wav), "-o", str(opus_mp4),
+                "--acodec", "opus", "--abitrate", "128k",
+            ])
+            info_op = verify_ffmpeg_decodes_cleanly(opus_mp4)
+            assert info_op["streams"][0]["codec_name"] == "opus"
+            assert mp4_top_level_boxes(opus_mp4).index("moov") < mp4_top_level_boxes(opus_mp4).index("mdat")
+            back_wav = td / "opus_to_wav.wav"
+            run_cmd([str(BIN), "transcode", str(opus_mp4), "-o", str(back_wav)])
+            verify_ffmpeg_decodes_cleanly(back_wav)
+            checked.append("WAV->Opus-MP4(dOps)->WAV(libopus)")
+
     print("PASS test_interop | verified with ffmpeg -v error:", ", ".join(checked))
     return 0
 
