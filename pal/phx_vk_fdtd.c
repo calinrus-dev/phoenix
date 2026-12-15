@@ -242,14 +242,23 @@ int32_t phx_vk_fdtd_bake(
     v.lib = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL);
     if (!v.lib) v.lib = dlopen("libvulkan.so", RTLD_LAZY | RTLD_LOCAL);
     if (!v.lib) return -3;
-    *(void**)(&v.get_ipa) = dlsym(v.lib, "vkGetInstanceProcAddr");
+    {
+        void* sym = dlsym(v.lib, "vkGetInstanceProcAddr");
+        memcpy(&v.get_ipa, &sym, sizeof(v.get_ipa));
+    }
 #else
     v.lib = (void*)LoadLibraryA("vulkan-1.dll");
     if (!v.lib) return -3;
-    *(void**)(&v.get_ipa) = (void*)GetProcAddress((HMODULE)v.lib, "vkGetInstanceProcAddr");
+    {
+        FARPROC sym = GetProcAddress((HMODULE)v.lib, "vkGetInstanceProcAddr");
+        memcpy(&v.get_ipa, &sym, sizeof(v.get_ipa));
+    }
 #endif
     if (!v.get_ipa) { vkf_dlclose(v.lib); return -3; }
-    *(void**)(&v.CreateInstance) = (void*)v.get_ipa(NULL, "vkCreateInstance");
+    {
+        PFN_vkVoidFunction fn_ci = v.get_ipa(NULL, "vkCreateInstance");
+        memcpy(&v.CreateInstance, &fn_ci, sizeof(v.CreateInstance));
+    }
     if (!v.CreateInstance) { vkf_dlclose(v.lib); return -3; }
 
     VkfAppInfo app = { 0u, NULL, "PhoenixFDTD", 1u, "Phoenix", 1u, (1u << 22) | (1u << 12) };
@@ -257,7 +266,7 @@ int32_t phx_vk_fdtd_bake(
     VkInstance inst = NULL;
     if (v.CreateInstance(&ici, NULL, &inst) != 0 || !inst) { vkf_dlclose(v.lib); return -3; }
 
-#define LOAD_VK(fn, sym) *(void**)(&v.fn) = (void*)v.get_ipa(inst, sym)
+#define LOAD_VK(fn, sym) do { PFN_vkVoidFunction _p = v.get_ipa(inst, sym); memcpy(&v.fn, &_p, sizeof(v.fn)); } while (0)
     LOAD_VK(DestroyInstance, "vkDestroyInstance");
     LOAD_VK(EnumPhys, "vkEnumeratePhysicalDevices");
     LOAD_VK(GetQProps, "vkGetPhysicalDeviceQueueFamilyProperties");

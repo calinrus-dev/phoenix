@@ -180,16 +180,18 @@ struct PhxAudioStream {
 #endif
 };
 
+#if !defined(_WIN32)
 int  phx_audio_load_pipewire(PhxPwApi* api);
 int  phx_audio_open_alsa(PhxAudioStream* s, const PhxAudioConfig* cfg);
 int  phx_audio_start_alsa(PhxAudioStream* s);
 void phx_audio_stop_alsa(PhxAudioStream* s);
 void phx_audio_close_alsa(PhxAudioStream* s);
-
+#else
 int  phx_audio_open_wasapi(PhxAudioStream* s, const PhxAudioConfig* cfg);
 int  phx_audio_start_wasapi(PhxAudioStream* s);
 void phx_audio_stop_wasapi(PhxAudioStream* s);
 void phx_audio_close_wasapi(PhxAudioStream* s);
+#endif
 
 #ifdef __cplusplus
 }

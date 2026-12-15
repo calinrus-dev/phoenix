@@ -234,10 +234,14 @@ static DWORD WINAPI phx_wasapi_worker(LPVOID raw) {
     PhxAudioStream* s = (PhxAudioStream*)raw;
     HANDLE mmcss = NULL;
     DWORD task_idx = 0;
-    PhxAvSetMmThreadCharsA set_mm = s->wasapi_avrt
-        ? (PhxAvSetMmThreadCharsA)(void*)GetProcAddress((HMODULE)s->wasapi_avrt, "AvSetMmThreadCharacteristicsA") : NULL;
-    PhxAvRevertMmThreadChars rev_mm = s->wasapi_avrt
-        ? (PhxAvRevertMmThreadChars)(void*)GetProcAddress((HMODULE)s->wasapi_avrt, "AvRevertMmThreadCharacteristics") : NULL;
+    PhxAvSetMmThreadCharsA set_mm = NULL;
+    PhxAvRevertMmThreadChars rev_mm = NULL;
+    if (s->wasapi_avrt) {
+        FARPROC p_set = GetProcAddress((HMODULE)s->wasapi_avrt, "AvSetMmThreadCharacteristicsA");
+        FARPROC p_rev = GetProcAddress((HMODULE)s->wasapi_avrt, "AvRevertMmThreadCharacteristics");
+        memcpy(&set_mm, &p_set, sizeof(set_mm));
+        memcpy(&rev_mm, &p_rev, sizeof(rev_mm));
+    }
     if (set_mm) mmcss = set_mm("Pro Audio", &task_idx);
 
     uint32_t prev_fp = 0u;
@@ -273,9 +277,14 @@ int phx_audio_open_wasapi(PhxAudioStream* s, const PhxAudioConfig* cfg) {
     s->wasapi_ole = LoadLibraryA("ole32.dll");
     s->wasapi_avrt = LoadLibraryA("avrt.dll");
     if (!s->wasapi_ole) return 0;
-    HRESULT (WINAPI *co_init)(LPVOID, DWORD) = (HRESULT (WINAPI *)(LPVOID, DWORD))(void*)GetProcAddress((HMODULE)s->wasapi_ole, "CoInitializeEx");
-    HRESULT (WINAPI *co_create)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*) =
-        (HRESULT (WINAPI *)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*))(void*)GetProcAddress((HMODULE)s->wasapi_ole, "CoCreateInstance");
+    HRESULT (WINAPI *co_init)(LPVOID, DWORD) = NULL;
+    HRESULT (WINAPI *co_create)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*) = NULL;
+    {
+        FARPROC p_init   = GetProcAddress((HMODULE)s->wasapi_ole, "CoInitializeEx");
+        FARPROC p_create = GetProcAddress((HMODULE)s->wasapi_ole, "CoCreateInstance");
+        memcpy(&co_init, &p_init, sizeof(co_init));
+        memcpy(&co_create, &p_create, sizeof(co_create));
+    }
     if (!co_init || !co_create) return 0;
     (void)co_init(NULL, COINIT_MULTITHREADED);
 
