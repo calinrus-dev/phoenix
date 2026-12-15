@@ -1,26 +1,34 @@
 # Phoenix Architecture
 
-Phoenix is a clean-room, data-oriented multimedia engine and standalone library collection written in **Mojo 1.2** with a strict **C11 platform layer** (`pal/`). It is designed to solve three structural limitations of legacy C/assembly media stacks:
+Phoenix is a clean-room, data-oriented multimedia engine, real-time audio/DAW/acoustics engine, and standalone library collection written in **Mojo 1.2** with a strict **C11 platform layer** (`deps/stolas/pal/` for shared OS/jobs/CoW/DLPack primitives + `pal/` for Phoenix audio I/O, codecs, CUDA, and Vulkan Compute).
 
 1. **Multi-Backend Assembly Maintenance:** Instead of duplicating pixel/DSP routines across C templates, NASM macros, and handwritten assembly, Phoenix expresses SIMD vector math and tile schedules in typed Mojo 1.2 lowered through MLIR/LLVM, paired with runtime-loaded CUDA/NVRTC and portable Vulkan Compute SPIR-V shaders.
 2. **Unfused Memory-Bound Pipelines:** Traditional filter graphs materialize full intermediate frames in DRAM between consecutive filters and silently insert PCIe transfers. Phoenix folds algebraic transforms, checks color/memory domains before execution, streams CPU pixels through L1-resident strips (`<= 24 KiB`/thread), and keeps hardware transcodes (`NVDEC → CUDA → NVENC`) 100% resident in VRAM.
-3. **Standalone Consumability & 2030 Readiness:** The pure audio DSP layer (`phx_audio`) compiles **freestanding with zero PAL, zero CUDA, and zero OS I/O** for direct embedding in game engines or real-time audio kernels. Video frames expose per-plane **DLPack v1.0** (`kDLCPU` & `kDLCUDA`), generic refcounted `SideData`, and MoQ-ready `Packet(group_id, object_id)`.
+3. **Zero-Heap Freestanding Audio & 2030 Readiness:** The `phx_audio` package compiles **100% freestanding with zero PAL, zero heap/CRT allocators (`llvm-nm -u` verified), zero locks, zero CUDA, and zero OS I/O** for direct embedding in game engines (Linux, Win64 `/NOENTRY`, Android arm64) and ultra-low-latency DAWs. Video frames expose per-plane **DLPack v1.0** (`kDLCPU` & `kDLCUDA`), generic refcounted `SideData`, and MoQ-ready `Packet(group_id, object_id)`.
 
 ## Module Dependency Graph
 
 Every package compiles and passes tests in strict isolation (`python3 scripts/check_standalone.py`, 6/6 packages) and precompiles via `mojo precompile --Werror` (`pixi run build-packages`):
 
 ```text
-+-------------------------------------------------------------------+
-|  phx_audio (100% Freestanding — ZERO PAL, ZERO CUDA, ZERO OS I/O) |
-|  Biquad F64, BS.1770-4 LUFS, SIMD PolyphaseResampler (44.1k<->48k)|
-|  4x TruePeakLimiter, ConstantPowerPanner, Occlusion LPF, WAV mem  |
-+-------------------------------------------------------------------+
-             ^                           ^
-             |                           |
-pal/ (C11: phx_pal.c + phx_gpu.c + phx_vk.c + phx_codecs.c + phx_nvcodec.c)
++-----------------------------------------------------------------------------+
+|  phx_audio (100% Freestanding — ZERO PAL, ZERO HEAP/CRT, ZERO OS I/O)       |
+|  Phase A: AudioArena/AudioBlock, 64B SPSC Rings, 64-256v VoicePool,         |
+|           Multibus AudioEngine, Biquad F64, BS.1770-4, PolyphaseResampler,  |
+|           4x TruePeakLimiter, ConstantPowerPanner, Occlusion LPF, WAV mem   |
+|  Phase B: 32B AudioEvent/MusicalClock, PDC AudioGraph+Sidechain, Cytomic    |
+|           ZDF SVF, VcaDynamics, ADAA Saturator, Delay/Chorus, SIMD8 Synth,  |
+|           SIMD Radix2Fft, 0-lat PartitionedConvolver, 8/16-line FdnReverb   |
+|  Phase C: Digital Waveguides, SIMD ModalSynth (16-64 modes), FOA Ambisonics |
+|           + Binaural HRTF + 64B AcousticEnvProbe, CPU SIMD 2D Fdtd2DSolver  |
++-----------------------------------------------------------------------------+
+             ^                                   ^
+             |                                   |
+deps/stolas/pal/ (stolas_os.c + stolas_jobs.c via thin adapter pal/phx_pal.h)
+pal/ (phx_audio_io/backends/stream.c + phx_gpu.c + phx_vk.c + phx_vk_fdtd.c
+      + phx_codecs.c + phx_nvcodec.c)
   |
-  v  [Single FFI boundary: src/phx_core/pal.mojo]
+  v  [Single FFI boundary: src/phx_core/pal*.mojo]
 +------------+
 |  phx_core  |  Rational64 (Int128), VideoFormat (6 fields), AudioFormat,
 +------------+  CoW BufferRef, GpuBufferRef, Frame, Packet, SideData, DLPack v1.0
@@ -45,36 +53,30 @@ pal/ (C11: phx_pal.c + phx_gpu.c + phx_vk.c + phx_codecs.c + phx_nvcodec.c)
            |
       +---------+
       | phx_cli |  devices, probe, validate, remux, transcode,
-      +---------+  record, mipgen, run, graph, bench
+      +---------+  record, mipgen, acoustic-bake, run, graph, bench
 ```
 
 ## Core Design Pillars
 
-### 1. Freestanding Zero-PAL Audio Layer (`src/phx_audio/`)
+### 1. Freestanding Zero-Heap Audio, DAW & Wave-Physics Layer (`src/phx_audio/`)
 
-`phx_audio` has **zero internal dependencies** and uses only Mojo `std.math` and SIMD primitives. It links cleanly with **no `libphoenix_pal.a`**, verified out-of-tree in `tests/test_external_consumer.py` from both precompiled `phx_audio.mojoc` and the compiler-independent source tarball:
+`phx_audio` has **zero internal dependencies**, uses only Mojo `std.math`/`std.atomic`/SIMD primitives, and never allocates heap memory or raises exceptions on RT paths (all persistent state resides in a caller-supplied 64B-aligned `AudioArena` sized via `*_required_bytes()`). Verified out-of-tree via `tests/test_external_consumer.py` using `mojo build --emit object` + `llvm-nm -u` asserting zero `KGEN_CompilerRT_AlignedAlloc`, `KGEN_CompilerRT_AlignedFree`, `malloc`, `free`, or `pthread_mutex`:
 
-- **`biquad.mojo`:** `Float64` Transposed Direct Form II RBJ filters (`low_pass`, `high_pass`, `low_shelf`, `peaking`, `high_shelf`, BS.1770-4 K-weighting) and single-pass fused EQ + stereo width + BS.1770-4 gated LUFS.
-- **`resampler.mojo`:** Streaming zero-allocation-per-block SIMD `PolyphaseResampler` (64 Kaiser-windowed sinc phases × 16 taps, linear phase interpolation, mirrored ring history) supporting `44.1 kHz ↔ 48 kHz` and arbitrary ratios.
-- **`limiter.mojo`:** ITU-R BS.1770-4 Annex 2 **4x-oversampled** lookahead `TruePeakLimiter` + `measure_true_peak_dbtp` with stereo-linked smooth attack/release, FIR-center alignment, and strict ceiling compliance (`<= ceiling_dbtp` even on `+3 dBTP` `Fs/4` inter-sample bursts).
-- **`spatial.mojo`:** Zipper-free `ConstantPowerPanner` (`L² + R² = 1.0`) and `DistanceOcclusionFilter` (inverse-distance rolloff + logarithmic low-pass cutoff modulation in `Float64`).
-- **`wav_mem.mojo`:** Pure in-memory RIFF/WAVE PCM16 & IEEE Float32 parser and writer operating strictly over pointers/slices with zero OS/filesystem calls (`phx_io/wav.mojo` delegates directly to it).
+- **RT Core (`arena.mojo`, `ring.mojo`, `voices.mojo`, `engine.mojo`):** 64B-aligned bump allocator, planar SoA SIMD `AudioBlock` with branchless `NaN`/`Inf`/denormal guards, 64B cache-line separated lock-free SPSC rings (`AudioCmdRing`, `AudioMeterRing`, `AudioPcmRing` binary-compatible with C11 `PhxAudioSpscView`), 64–256-voice `VoicePool` (exact `sample_offset`, 4-point Hermite pitch resampling, 5 ms anti-click fades, priority stealing, lock-free streaming), and multibus `AudioEngine`.
+- **Base DSP (`biquad.mojo`, `resampler.mojo`, `limiter.mojo`, `spatial.mojo`, `wav_mem.mojo`):** `Float64` RBJ biquads + single-pass BS.1770-4 LUFS + streaming `RealtimeLoudnessMeter`, 64-phase × 16-tap SIMD `PolyphaseResampler`, BS.1770-4 4x-oversampled lookahead `TruePeakLimiter`, `ConstantPowerPanner` + `DistanceOcclusionFilter`, and pure in-memory WAV PCM16/F32 codec.
+- **DAW, Studio DSP & Convolution (`clock.mojo`, `graph.mojo`, `studio_dsp.mojo`, `synth.mojo`, `fft.mojo`, `convolver.mojo`, `reverb.mojo`):** 32-byte POD `AudioEvent` + sample-accurate `MusicalClock`, double-buffered atomic-swap `AudioGraph` with exact sample-level automatic **PDC** and sidechain routing, 7-mode Float64 **Cytomic ZDF SVF**, sidechain `VcaDynamics`, 1st-order **ADAA** saturator, Hermite/Thiran delay & quadrature Chorus/Flanger, W=8 SIMD `PolySynthSimd8` (PolyBLEP, mipmapped wavetables, 2-op FM/PM, SIMD ADSR/LFO/SVF), SIMD `Radix2Fft` (`< 1e-5` vs DFT), 0-latency uniform/non-uniform Overlap-Save `PartitionedConvolver`, and 8/16-line orthogonal Hadamard `FdnReverb`.
+- **Wave Physics & 3D Acoustics (`physics_synth.mojo`, `ambisonics.mojo`, `fdtd.mojo`):** Plucked/bowed `WaveguideString` (Thiran tuning + all-pass stiffness dispersion), `WaveguideTube`, W=8 SIMD `ModalSynthSimd` (16–64 modes, Metal/Stone/Wood/Glass), 4-channel ACN/SN3D `FoaBus` (energy-invariant 3D listener rotation), Woodworth ITD + head-shadow/pinna `FoaBinauralDecoder`, exact 64-byte POD `AcousticEnvProbe` ray-tracing contract (`SpatialAcousticProcessor`), and CPU SIMD 2D `Fdtd2DSolver` with PML and CFL enforcement.
 
-### 2. Single C11 Platform Boundary (`pal/`)
+### 2. Shared Base PAL (`deps/stolas`) & Phoenix Domain PAL (`pal/`)
 
-All OS, threading, codec, and GPU runtime calls route through strict C11 (`-std=c11 -Wall -Wextra -Werror`, tested under ASan/UBSan) exposed exclusively through `src/phx_core/pal.mojo`:
+All OS, threading, audio hardware, codec, and GPU runtime calls route through strict C11 (`-std=c11 -Wall -Wextra -Werror`, verified under Clang ASan/UBSan + TSan) exposed exclusively through `src/phx_core/pal*.mojo`:
 
-- **`pal/phx_pal.c`:** Persistent hybrid-core atomic strip pool (`N - 1` workers + caller), bounded thread-safe `PhxRingQueue` + stage threads for async pipelines, atomic refcounted CoW `PhxBufferBlock`, safe `mmap`/buffered writer, `EINTR`-aware `phx_stream_read_exact` for `stdin`/named pipes, async-signal-safe `SIGINT`/`SIGTERM` handler (`sig_atomic_t`), and per-plane DLPack v1.0 descriptors.
-- **`pal/phx_gpu.c`:** Runtime `dlopen` CUDA Driver + NVRTC JIT with FNV-1a PTX disk caching, `kDLCUDA` DLPack v1.0, YUV420p/NV12 fused Lanczos3+Grade kernels, and packed `RGBA8/BGRA8/RGB24 → NV12` VRAM ingest kernels.
-- **`pal/phx_vk.c` + `pal/phx_vk_spv.h`:** Zero-header, runtime `dlopen("libvulkan.so.1")` cross-vendor **Vulkan 1.1+ Compute** backend executing embedded SPIR-V 1.3 shaders (`pal/shaders/*.comp`) into `DEVICE_LOCAL` VRAM with `vkCmdCopyBuffer` `HOST_CACHED` readback.
-- **`pal/phx_codecs.c` & `pal/phx_nvcodec.c`:** Clean-room BSD codecs (`dav1d`, `SVT-AV1`, `OpenH264`, `libopus`, `libFLAC`) and runtime `dlopen` NVIDIA Video Codec SDK 13.1 (`libnvcuvid.so.1`, `libnvidia-encode.so.1`) keeping NV12 surfaces 100% in VRAM.
+- **Base PAL via `deps/stolas` (`deps/stolas/pal/stolas_os.c`, `stolas_jobs.c` + adapter `pal/phx_pal.h`):** Aligned allocator, monotonic clock/CPU/RSS, lock-free work-stealing job pool, dedicated async stage threads, bounded MPMC ring queues, atomic refcounted CoW buffers, safe `mmap`/buffered file I/O, `EINTR`-aware stream pipe reader, async-signal-safe `SIGINT`/`SIGTERM` handlers, and official DLPack v1.0 descriptors.
+- **Native Hardware Audio I/O (`pal/phx_audio_abi.h`, `pal/phx_audio_io.{h,c}`, `pal/phx_audio_backends.c`, `pal/phx_audio_stream.c`):** Strict `<= 4`-arg C11 ABI (`phoenix-audio.pc`), hardware **FTZ+DAZ** enabled on RT callbacks, 100% runtime `dlopen` for **Linux PipeWire 0.3** (quantum 64–256, duplex, MIDI port), **Linux ALSA** (`snd_pcm_mmap_*` + `SCHED_FIFO`), **Win32 WASAPI** (`IAudioClient3`/Exclusive + MMCSS `"Pro Audio"`), deterministic **Null** backend, and background lock-free WAV file streamer into 64B SPSC rings.
+- **GPU Compute & Hardware Video (`pal/phx_gpu.c`, `pal/phx_vk.c`, `pal/phx_vk_fdtd.c`, `pal/phx_codecs.c`, `pal/phx_nvcodec.c`):** Runtime `dlopen` CUDA Driver + NVRTC JIT (`kDLCUDA` DLPack v1.0), cross-vendor **Vulkan 1.1+ Compute SPIR-V** for both video filters (`pal/phx_vk_spv.h`) and 2D/3D acoustic FDTD IR baking (`pal/shaders/fdtd_wave.comp` → `pal/phx_vk_fdtd_spv.h`), BSD software codecs (`dav1d`, `SVT-AV1`, `OpenH264`, `libopus`, `libFLAC`), and runtime `NVDEC`/`NVENC` zero-copy VRAM transcoding.
 
-### 3. Streaming Raw Recording (`phoenix record`) & Linear Mipmaps (`phoenix mipgen`)
+### 3. Streaming Recording, Linear Mipmaps & Acoustic IR Baking (`src/phx_cli/`)
 
-- **`phoenix record` (`src/phx_cli/record_cmd.mojo` + `src/phx_dsp/raw_ingest.mojo`):** Reads `RGBA8`/`BGRA8`/`RGB24`/`NV12` frames from `stdin` or named pipes in O(1) RAM (single reused staging buffer), converts on hybrid-core CPU SIMD or directly into NVENC VRAM via CUDA (`--hw --gpu`), optionally muxes a concurrent raw PCM F32/S16 → Opus audio track (auto-resampling non-48 kHz streams with `phx_audio.PolyphaseResampler`), and finalizes a valid Faststart MP4 (`moov < mdat`) cleanly on EOF, `SIGINT`, or `SIGTERM`.
-- **`phoenix mipgen` (`src/phx_dsp/mipgen.mojo` + `src/phx_io/png.mojo`):** Decodes/encodes standard PNGs in pure Mojo (full RFC 1950/1951 Inflate including dynamic Huffman), converts sRGB textures once via exact IEC 61966-2-1 LUT into linear `Float32`, generates full separable Lanczos3/Bilinear mipmap chains across the hybrid thread pool (conserving linear energy to `-0.000018%`), supports `--normal-map` unit-length renormalization and `--premultiply-alpha`, and outputs PNG sequences and/or 64-byte-aligned `.phxmip` GPU binary chains.
-
-### 4. Hardened Containers & Async / Zero-Copy Pipelines
-
-- **Containers (`phx_io`):** Full ISOBMFF/MP4 & fragmented CMAF demuxer + single-pass Faststart muxer/remuxer (preserving B-frame `ctts` offsets), clean-room **Matroska/WebM (`EBML`)** demuxer & muxer (`MP4 ↔ MKV/WebM`), `AV1/AV2 OBU`/`av1C`, `IVF`, `Y4M`, `WAV`, `PNG`, and `.phxmip`.
-- **Pipelines (`phx_cli`):** Zero-copy VRAM hardware transcoding (`NVDEC → CUDA NV12 → NVENC H.264/HEVC`), decoupled multi-threaded ring-buffer software transcoding (`dav1d`/`OpenH264` + filter thread → `PhxRingQueue` → `SVT-AV1`), and 13 automated test gates including 198 fuzz vectors and 18 `ffmpeg -v error` interop checks.
+- **`phoenix record`:** Reads `RGBA8`/`BGRA8`/`RGB24`/`NV12` frames from `stdin` or named pipes in O(1) RAM, optionally muxes PCM → Opus, and finalizes Faststart MP4 cleanly on EOF/`SIGINT`/`SIGTERM`.
+- **`phoenix mipgen`:** Pure-Mojo PNG codec + IEC 61966-2-1 linear-space Lanczos3/Bilinear mipchains, `--normal-map` renormalization, and 64B-aligned `.phxmip` output.
+- **`phoenix acoustic-bake`:** Places room walls, interior diffraction obstacles, source, and receiver; solves 2D CPU SIMD or 2D/3D Vulkan Compute SPIR-V FDTD under strict CFL stability bounds; and exports normalized IEEE Float32 WAV IRs directly usable by `PartitionedConvolver`.

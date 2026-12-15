@@ -41,9 +41,7 @@ def main() -> int:
         print("ERROR: mojo not found on PATH", file=sys.stderr)
         return 1
 
-    pal_lib = ROOT / "build" / "libphoenix_pal.a"
-    if not pal_lib.exists():
-        subprocess.run([sys.executable, str(ROOT / "scripts" / "build.py"), "--pal-only"], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "build.py"), "--pal-only"], cwd=ROOT, check=True)
 
     link_args = mojo_linker_args()
     for pkg, allowed in STANDALONE_PACKAGES.items():

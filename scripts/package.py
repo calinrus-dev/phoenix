@@ -79,6 +79,11 @@ def build_source_tarball() -> Path:
         for pkg, _ in PACKAGE_DAG:
             _add_dir_to_tar(tf, ROOT / "src" / pkg, f"{stem}/src/{pkg}")
         _add_dir_to_tar(tf, ROOT / "pal", f"{stem}/pal")
+        stolas_pal = ROOT / "deps" / "stolas" / "pal"
+        for sf in ("stolas_abi.h", "stolas_os.h", "stolas_os.c", "stolas_jobs.h", "stolas_jobs.c"):
+            fp = stolas_pal / sf
+            if fp.exists():
+                tf.add(fp, arcname=f"{stem}/deps/stolas/pal/{sf}", recursive=False)
         for doc_file in ("LICENSE-MIT", "LICENSE-APACHE", "README.md"):
             fp = ROOT / doc_file
             if fp.exists():
@@ -109,6 +114,11 @@ def build_relocatable_bundle() -> Path:
     shutil.copy2(ROOT / "build" / "libphoenix_pal.a", lib_dir / "libphoenix_pal.a")
     for hdr in sorted((ROOT / "pal").glob("phx_*.h")):
         shutil.copy2(hdr, inc_dir / hdr.name)
+    stolas_pal = ROOT / "deps" / "stolas" / "pal"
+    for shdr in ("stolas_abi.h", "stolas_os.h", "stolas_jobs.h"):
+        fp = stolas_pal / shdr
+        if fp.exists():
+            shutil.copy2(fp, inc_dir / shdr)
     for lic in ("LICENSE-MIT", "LICENSE-APACHE"):
         fp = ROOT / lic
         if fp.exists():

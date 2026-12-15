@@ -3,7 +3,7 @@
 ## v0.1 — Core Foundation (Shipped)
 
 - [x] Clean-room `MIT OR Apache-2.0` unidirectional package architecture (`phx_core`, `phx_io`, `phx_dsp`, `phx_graph`, `phx_cli`)
-- [x] Strict C11 PAL (`pal/phx_pal.c`): persistent hybrid-core atomic strip pool (`N-1` + caller), safe `mmap`/pipe reader, 4 MiB chunked writer, 64B aligned allocator, ASan/UBSan verified
+- [x] Strict C11 PAL (now migrated to shared [`deps/stolas`](https://github.com/calinrus-dev/stolas) submodule): work-stealing strip pool, safe `mmap`/pipe reader, 4 MiB chunked writer, 64B aligned allocator, ASan/UBSan verified
 - [x] Exact `Rational64` (`Int128` rescaling), 6-field `VideoFormat`, refcounted CoW `BufferRef`, generic `SideData`, MoQ-ready `Packet`, per-plane DLPack v1.0
 - [x] Bounds-checked `BitReader`/`BitWriter` + working `Y4M`, `WAV` (PCM16 + Float32), `IVF` read/write, and recursive `ISOBMFF/MP4` box probe
 - [x] 3-tier fused SIMD engine: algebraic graph optimizer, L1 strip-streaming executor, overflow-proof `Int16`/F32 SIMD YUV↔RGB, AVX2 Chebyshev gamma, sliding-window Bilinear/Lanczos3 resampler, `Float64`-state single-pass audio EQ + BS.1770-4 LUFS
@@ -11,7 +11,7 @@
 ## v0.2 — Real-World Containers, Interop & Stability Hardening (Shipped)
 
 - [x] Transposed 8-wide AVX2 horizontal FIR resampler (`Bench 2` parity/win vs `libzimg`/`zscale`)
-- [x] Full clean-room ISOBMFF/MP4 & fragmented CMAF demuxer (`stts`, `ctts` v0/v1, `stsc`, `stsz`, `stco`/`co64`, `stss`, `elst`, `mvex`/`trex`, `moof`/`traf`/`tfhd`/`tfdt`/`trun`) with MoQ GOP `(group_id, object_id)` mapping
+- [x] Full clean-room ISOBMFF/MP4 & fragmented CMAF demuxer with MoQ GOP `(group_id, object_id)` mapping
 - [x] Single-pass web-ready Faststart MP4 muxer & lossless remuxer (`phoenix remux`: `mp4 -> mp4` faststart, keyframe-snapped `--trim`, CMAF de-fragmentation, `mp4 <-> ivf`)
 - [x] Clean-room AV1 & AV2 OBU bitstream parser + ISO BMFF `av1C` builder (`src/phx_io/obu.mojo`)
 - [x] Deep container/bitstream validator (`phoenix validate`) and clean stderr error diagnostics (zero raw tracebacks)
@@ -24,19 +24,29 @@
 - [x] Runtime `dlopen` **CUDA Driver + NVRTC JIT** GPU backend (`pal/phx_gpu.c`, `src/phx_dsp/gpu_pipeline.mojo`) with FNV-1a PTX disk cache, `DeviceGPU` VRAM frames, real **`kDLCUDA` DLPack v1.0** export, and `to_device() |> ... |> to_host()` graph dispatch
 - [x] Hardware & codec discovery command (`phoenix devices [--json]`)
 
-## v0.4 — Freestanding Audio DSP, Consumable Packaging, Streaming Capture, Linear Mipmaps, NVDEC/NVENC & Vulkan Compute (Shipped)
+## v0.4 — Production Real-Time Audio/DAW/Acoustics Engine, Consumable Packaging, Streaming Capture, Mipmaps, NVDEC/NVENC, Vulkan Compute & Shared `stolas` PAL (Shipped)
 
-- [x] **Freestanding zero-PAL `phx_audio` package** (zero `libphoenix_pal.a`, zero CUDA, zero OS I/O): `Float64` RBJ Biquads + BS.1770-4 LUFS, streaming zero-alloc SIMD `PolyphaseResampler` (`44.1 kHz ↔ 48 kHz` & arbitrary ratios), ITU-R BS.1770-4 4x `TruePeakLimiter`, `ConstantPowerPanner` + `DistanceOcclusionFilter`, and in-memory WAV PCM16/F32 parser/writer
-- [x] **Consumable distribution (`pixi run build-packages` & `pixi run dist`):** standalone `.mojoc` packages (`dist/packages/*.mojoc`), compiler-independent source tarball (`phoenix-libs-src-*.tar.gz`), relocatable CLI + C ABI bundle (`lib/pkgconfig/phoenix-pal.pc` + `SHA256SUMS`), and out-of-tree zero-PAL consumer smoke-test (`tests/test_external_consumer.py`)
-- [x] **Streaming raw capture (`phoenix record`):** O(1)-RAM `stdin`/pipe `RGBA8`/`BGRA8`/`RGB24`/`NV12` + optional raw PCM F32/S16 → Opus into Faststart MP4 (`moov < mdat`), CUDA/NVENC `--hw --gpu` ingest, and async-signal-safe `SIGINT`/`SIGTERM` container finalization
-- [x] **Linear-space GPU texture mipmap generation (`phoenix mipgen`):** clean-room pure-Mojo PNG decoder/encoder (full RFC 1950/1951 Inflate), IEC 61966-2-1 sRGB↔linear Lanczos3/Bilinear filtering (`-0.000018%` energy drift), `--normal-map` unit-length renormalization, and 64B-aligned `.phxmip` output
-- [x] **Zero-copy RTX VRAM hardware transcode (`NVDEC → CUDA NV12 → NVENC H.264/HEVC`):** runtime `dlopen` (`pal/phx_nvcodec.c`), pure-Mojo `hvcC` + `avcC`, **2.01x** faster than `ffmpeg cuvid+zscale+lutrgb+nvenc` on 1080p 120f
-- [x] **Portable cross-vendor Vulkan 1.1+ Compute SPIR-V backend (`pal/phx_vk.c` + `pal/shaders/*.comp`):** zero-header runtime `dlopen`, embedded SPIR-V 1.3 (`pal/phx_vk_spv.h`), `1,405 FPS` 1080p Lanczos3 & `5,434 FPS` Grade in VRAM (`MAE_y = 0.0604 LSB`), automatic fallback from CUDA
-- [x] **Decoupled multi-threaded ring-buffer async stage queues** (`PhxRingQueue`, `AV1 → AV1` and `H.264 → AV1`), **Matroska/WebM (`EBML`)** demux/mux (`MP4 ↔ MKV/WebM` with B-frame `ctts`), and **24-bit `libFLAC`** lossless audio (`198` fuzz tests + `18` FFmpeg interop checks)
+- [x] **Phase A — Zero-Heap / Zero-CRT Real-Time Audio Core & Native Hardware Audio I/O PAL:**
+  - Refactored `phx_audio` to 100% zero-heap/zero-CRT/zero-`raises` over 64B-aligned `AudioArena` & planar SIMD `AudioBlock` (verified via `llvm-nm -u` emitting zero `KGEN_CompilerRT_AlignedAlloc`/`malloc`/`free`).
+  - Wait-free 64B cache-line SPSC rings (`AudioCmdRing`, `AudioMeterRing`, `AudioPcmRing`), 64–256-voice `VoicePool` (exact `sample_offset`, Hermite pitch resampling, 5 ms anti-click fades, priority stealing, lock-free streaming), and multibus `AudioEngine` (EQ, aux sends, solo/mute, 4x BS.1770-4 `TruePeakLimiter`, online LUFS).
+  - Runtime-`dlopen` C11 PAL audio I/O (`pal/phx_audio_abi.h` `<= 4`-arg ABI, `phoenix-audio.pc`): **PipeWire 0.3** (verified live @ `quantum=128`, `0 xruns`, `0.05%` CPU), **ALSA MMAP + `SCHED_FIFO`**, **Win32 WASAPI `IAudioClient3` + MMCSS**, deterministic **Null** backend, hardware **FTZ+DAZ**, async lock-free WAV streamer, Clang TSan 1M-message SPSC gate, and `phoenix devices` audio discovery.
+- [x] **Phase B — DAW Engine, Studio DSP & Partitioned FFT Convolution:**
+  - 32-byte POD `AudioEvent` + sample-accurate `MusicalClock` with loop wrap splitting.
+  - Lock-free double-buffered modular `AudioGraph` with exact sample-level automatic **Plugin Delay Compensation (PDC)** and external sidechain routing.
+  - Float64 **Cytomic ZDF SVF** (7 modes, audio-rate stable), sidechain **VCA Dynamics**, 1st-order **ADAA** saturator, Hermite/Thiran fractional stereo delay, quadrature Chorus/Flanger, W=8 SIMD **`PolySynthSimd8`** (PolyBLEP, mipmapped wavetables, 2-op FM/PM, SIMD ADSR/LFO/SVF), SIMD **`Radix2Fft`** (`< 1e-5` vs DFT), 0-latency uniform/non-uniform Overlap-Save **`PartitionedConvolver`**, and 8/16-line orthogonal Hadamard **`FdnReverb`**.
+- [x] **Phase C — Physical Wave Synthesis, 3D Spatial Acoustics & 2D/3D Vulkan FDTD IR Baker:**
+  - Digital Waveguides (`WaveguideString` plucked/bowed + `WaveguideTube`) and W=8 SIMD **`ModalSynthSimd`** (16–64 modes, Metal/Stone/Wood/Glass).
+  - 4ch ACN/SN3D **`FoaBus`** (energy-invariant 3D rotation), Woodworth ITD + head-shadow/pinna **`FoaBinauralDecoder`**, stereo fallback, and exact 64-byte POD **`AcousticEnvProbe`** ray-tracing contract (`SpatialAcousticProcessor`).
+  - CPU SIMD 2D **`Fdtd2DSolver`**, cross-vendor **Vulkan 1.1+ Compute SPIR-V 2D/3D FDTD** (`pal/shaders/fdtd_wave.comp` + `pal/phx_vk_fdtd.c`, verified `< 1e-4` CPU vs Vulkan 2D parity & live 3D Vulkan bake), and **`phoenix acoustic-bake`** CLI -> Float32 WAV IR.
+- [x] **Base PAL Consolidation (`deps/stolas`):** Migrated base OS, aligned memory, refcounted CoW buffers, DLPack v1.0, work-stealing job pool, async stage threads, bounded MPMC queues, file/pipe I/O, and signal handling to the shared [`deps/stolas`](https://github.com/calinrus-dev/stolas) Git submodule via thin `pal/phx_pal.h` adapter.
+- [x] **Consumable distribution (`pixi run build-packages` & `pixi run dist`):** standalone `.mojoc` packages (`dist/packages/*.mojoc`), compiler-independent source tarball (`phoenix-libs-src-*.tar.gz`), relocatable CLI + C ABI bundle (`phoenix-pal.pc` + `phoenix-audio.pc` + `SHA256SUMS`), and out-of-tree zero-PAL/zero-heap consumer test (`tests/test_external_consumer.py`).
+- [x] **Streaming raw capture (`phoenix record`), linear mipmaps (`phoenix mipgen`), zero-copy RTX `NVDEC → CUDA → NVENC` (2.01x vs FFmpeg), portable Vulkan Compute SPIR-V video filters (`MAE_y = 0.0604 LSB`), Matroska/WebM (`EBML`), and 24-bit `libFLAC`.**
 
 ## v0.5 — Cross-Vendor Hardware Video, Texture Compression & 2030 Standards (Next)
 
 - [ ] **Vulkan Video (`VK_KHR_video_decode_queue` / `VK_KHR_video_encode_queue`):** Cross-vendor zero-copy hardware video decode/encode on AMD, Intel Arc, and NVIDIA
+- [ ] **Optional `stolas_vk_alloc.c` TLSF VRAM sub-allocator** integration inside `pal/phx_vk.c`
+- [ ] **Async compressed Opus/FLAC streaming** in `pal/phx_audio_stream.c` (expanding beyond WAV PCM16/F32) and native PipeWire MIDI event forwarding into `AudioEvent` rings
 - [ ] **Persistent CPU `ResamplePlan1D` cache & multi-stage worker tuning:** Cache 1D Lanczos3 tables across frames in `execute_fused_yuv420_pipeline` to close the short-clip software AV1 transcode gap (`Bench 7`)
 - [ ] **KTX2 & BSD BC7/ASTC GPU texture output** in `phoenix mipgen` + Vulkan Compute mipmap generation
 - [ ] **Python zero-copy `__dlpack__` v1.0 wheel/module** exporting `kDLCPU` & `kDLCUDA` tensors directly into PyTorch / JAX / NumPy / MAX

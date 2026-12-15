@@ -30,11 +30,23 @@ static void pool_inc_job(uint32_t start, uint32_t end, uint32_t worker_id, void*
     atomic_fetch_add_explicit(&ctx->checksum, local_sum, memory_order_relaxed);
 }
 
+typedef struct {
+    atomic_uint_fast32_t counts[64];
+} RecursivePoolTestCtx;
+
+static void pool_inc_atomic_job(uint32_t start, uint32_t end, uint32_t worker_id, void* raw_ctx) {
+    (void)worker_id;
+    RecursivePoolTestCtx* ctx = (RecursivePoolTestCtx*)raw_ctx;
+    for (uint32_t i = start; i < end; ++i) {
+        atomic_fetch_add_explicit(&ctx->counts[i], 1u, memory_order_relaxed);
+    }
+}
+
 static void pool_recursive_job(uint32_t start, uint32_t end, uint32_t worker_id, void* raw_ctx) {
     (void)worker_id;
-    PoolTestCtx* inner = (PoolTestCtx*)raw_ctx;
+    RecursivePoolTestCtx* inner = (RecursivePoolTestCtx*)raw_ctx;
     /* Dispatch inside a worker must run inline without deadlocking. */
-    phx_pool_dispatch(pool_inc_job, inner, end - start, 1u, 4u);
+    phx_pool_dispatch(pool_inc_atomic_job, inner, end - start, 1u, 4u);
 }
 
 static void test_pool_and_recursion(void) {
@@ -61,13 +73,13 @@ static void test_pool_and_recursion(void) {
     phx_pool_dispatch(pool_inc_job, &ctx, N, 32u, 1u);
     assert(counts[0] == 9u && counts[N - 1u] == 9u);
 
-    /* Recursive dispatch safety check. */
-    uint32_t inner_counts[64];
-    memset(inner_counts, 0, sizeof(inner_counts));
-    PoolTestCtx inner_ctx = { .counts = inner_counts, .n = 64u };
-    atomic_init(&inner_ctx.checksum, 0u);
+    /* Recursive dispatch safety check (multiple workers concurrently invoke inline nested dispatch). */
+    RecursivePoolTestCtx inner_ctx;
+    for (uint32_t i = 0u; i < 64u; ++i) {
+        atomic_init(&inner_ctx.counts[i], 0u);
+    }
     phx_pool_dispatch(pool_recursive_job, &inner_ctx, 16u, 4u, 4u);
-    assert(inner_counts[0] == 4u && inner_counts[3] == 4u);
+    assert(atomic_load(&inner_ctx.counts[0]) == 4u && atomic_load(&inner_ctx.counts[3]) == 4u);
 
     phx_free_aligned(counts);
     phx_pool_shutdown();

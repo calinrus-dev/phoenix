@@ -14,8 +14,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_DIR = ROOT / "build"
 PAL_DIR = ROOT / "pal"
+STOLAS_PAL_DIR = ROOT / "deps" / "stolas" / "pal"
 PAL_SOURCES = (
-    PAL_DIR / "phx_pal.c",
+    STOLAS_PAL_DIR / "stolas_os.c",
+    STOLAS_PAL_DIR / "stolas_jobs.c",
     PAL_DIR / "phx_gpu.c",
     PAL_DIR / "phx_vk.c",
     PAL_DIR / "phx_vk_fdtd.c",
@@ -122,6 +124,11 @@ def build_pal() -> Path:
     obj_dir.mkdir(parents=True, exist_ok=True)
     codec_cf, _ = detect_codec_flags()
 
+    expected_objs = {src.stem + ".o" for src in PAL_SOURCES}
+    for stale in obj_dir.glob("*.o"):
+        if stale.name not in expected_objs:
+            stale.unlink()
+
     objs: list[str] = []
     for src in PAL_SOURCES:
         obj = obj_dir / (src.stem + ".o")
@@ -136,6 +143,8 @@ def build_pal() -> Path:
             "-pthread",
             "-I",
             str(PAL_DIR),
+            "-I",
+            str(STOLAS_PAL_DIR),
         ]
         if src.name == "phx_codecs.c":
             cmd.extend(codec_cf)
@@ -145,6 +154,8 @@ def build_pal() -> Path:
         _run(cmd, env=_mojo_env())
         objs.append(str(obj))
 
+    if PAL_LIB.exists():
+        PAL_LIB.unlink()
     _run([ar, "rcs", str(PAL_LIB), *objs])
     return PAL_LIB
 
@@ -168,6 +179,8 @@ def test_pal() -> None:
         "-pthread",
         "-I",
         str(PAL_DIR),
+        "-I",
+        str(STOLAS_PAL_DIR),
         *codec_cf,
         *[str(s) for s in PAL_SOURCES],
         str(ROOT / "tests" / "test_pal.c"),
@@ -198,7 +211,10 @@ def test_pal() -> None:
         "-pthread",
         "-I",
         str(PAL_DIR),
-        str(PAL_DIR / "phx_pal.c"),
+        "-I",
+        str(STOLAS_PAL_DIR),
+        str(STOLAS_PAL_DIR / "stolas_os.c"),
+        str(STOLAS_PAL_DIR / "stolas_jobs.c"),
         str(PAL_DIR / "phx_audio_io.c"),
         str(PAL_DIR / "phx_audio_backends.c"),
         str(PAL_DIR / "phx_audio_stream.c"),

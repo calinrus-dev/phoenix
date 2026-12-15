@@ -82,51 +82,51 @@ def _alloc_cstr(text: String) -> Int:
 
 @always_inline
 def pal_alloc_aligned(byte_size: Int, alignment: Int = 64) -> Int:
-    return external_call["phx_alloc_aligned", Int](UInt64(byte_size), UInt64(alignment))
+    return external_call["stolas_alloc_aligned", Int](UInt64(byte_size), UInt64(alignment))
 
 
 @always_inline
 def pal_alloc_zeroed(byte_size: Int, alignment: Int = 64) -> Int:
-    return external_call["phx_alloc_zeroed", Int](UInt64(byte_size), UInt64(alignment))
+    return external_call["stolas_alloc_zeroed", Int](UInt64(byte_size), UInt64(alignment))
 
 
 @always_inline
 def pal_free_aligned(addr: Int):
     if addr != 0:
-        external_call["phx_free_aligned", NoneType](_optr(addr))
+        external_call["stolas_free_aligned", NoneType](_optr(addr))
 
 
 @always_inline
 def pal_time_ns() -> UInt64:
-    return external_call["phx_time_ns", UInt64]()
+    return external_call["stolas_time_ns", UInt64]()
 
 
 @always_inline
 def pal_cpu_count() -> Int:
-    return Int(external_call["phx_cpu_count", UInt32]())
+    return Int(external_call["stolas_cpu_count", UInt32]())
 
 
 @always_inline
 def pal_peak_rss_kb() -> UInt64:
-    return external_call["phx_peak_rss_kb", UInt64]()
+    return external_call["stolas_peak_rss_kb", UInt64]()
 
 
 def pal_write_stderr(msg: String):
     var bytes = msg.as_bytes()
     if len(bytes) > 0:
-        external_call["phx_write_stderr", NoneType](
+        external_call["stolas_write_stderr", NoneType](
             _u8_in(Int(bytes.unsafe_ptr())), UInt64(len(bytes))
         )
         keep(bytes)
 
 
 def pal_exit(code: Int32):
-    external_call["phx_exit", NoneType](code)
+    external_call["stolas_exit", NoneType](code)
 
 
 @always_inline
 def pal_pool_init(max_threads: Int = 0) -> Int32:
-    return external_call["phx_pool_init", Int32](UInt32(max_threads))
+    return external_call["stolas_job_pool_init_with_threads", Int32](UInt32(max_threads))
 
 
 @always_inline
@@ -137,50 +137,50 @@ def pal_pool_dispatch(
     grain_size: Int,
     requested_threads: Int = 0,
 ):
-    external_call["phx_pool_dispatch", NoneType](
+    external_call["stolas_work_pool_dispatch", NoneType](
         fn_ptr, _optr(ctx_addr), UInt32(item_count), UInt32(grain_size), UInt32(requested_threads)
     )
 
 
 @always_inline
 def pal_pool_shutdown():
-    external_call["phx_pool_shutdown", NoneType]()
+    external_call["stolas_job_pool_shutdown", NoneType]()
 
 
 @always_inline
 def pal_pool_thread_count() -> Int:
-    return Int(external_call["phx_pool_thread_count", UInt32]())
+    return Int(external_call["stolas_job_pool_thread_count", UInt32]())
 
 
 def pal_thread_spawn(fn_ptr: StageThreadFn, ctx_addr: Int) -> Int:
-    return external_call["phx_thread_spawn", Int](fn_ptr, _optr(ctx_addr))
+    return external_call["stolas_thread_spawn", Int](fn_ptr, _optr(ctx_addr))
 
 
 def pal_thread_join(thread_handle: Int):
     if thread_handle != 0:
-        external_call["phx_thread_join", NoneType](_optr(thread_handle))
+        external_call["stolas_thread_join", NoneType](_optr(thread_handle))
 
 
 def pal_queue_create(capacity: Int) -> Int:
-    return external_call["phx_queue_create", Int](UInt32(capacity))
+    return external_call["stolas_queue_create", Int](UInt32(capacity))
 
 
 def pal_queue_push(q: Int, item_addr: Int) -> Int32:
-    return external_call["phx_queue_push", Int32](_optr(q), _optr(item_addr))
+    return external_call["stolas_queue_push", Int32](_optr(q), _optr(item_addr))
 
 
 def pal_queue_pop(q: Int, out_item_ptr_addr: Int) -> Int32:
-    return external_call["phx_queue_pop", Int32](_optr(q), _optr(out_item_ptr_addr))
+    return external_call["stolas_queue_pop", Int32](_optr(q), _optr(out_item_ptr_addr))
 
 
 def pal_queue_close(q: Int):
     if q != 0:
-        external_call["phx_queue_close", NoneType](_optr(q))
+        external_call["stolas_queue_close", NoneType](_optr(q))
 
 
 def pal_queue_destroy(q: Int):
     if q != 0:
-        external_call["phx_queue_destroy", NoneType](_optr(q))
+        external_call["stolas_queue_destroy", NoneType](_optr(q))
 
 
 # ==================== Refcounted CoW Buffers & File I/O ====================
@@ -188,7 +188,7 @@ def pal_queue_destroy(q: Int):
 
 @always_inline
 def pal_buf_alloc(byte_size: Int, alignment: Int = 64, zero_init: Bool = False) -> Int:
-    return external_call["phx_buf_alloc", Int](
+    return external_call["stolas_buf_alloc", Int](
         UInt64(byte_size), UInt64(alignment), UInt32(1 if zero_init else 0)
     )
 
@@ -196,28 +196,28 @@ def pal_buf_alloc(byte_size: Int, alignment: Int = 64, zero_init: Bool = False) 
 @always_inline
 def pal_buf_retain(handle: Int):
     if handle != 0:
-        external_call["phx_buf_retain", NoneType](_optr(handle))
+        external_call["stolas_buf_retain", NoneType](_optr(handle))
 
 
 @always_inline
 def pal_buf_release(handle: Int):
     if handle != 0:
-        external_call["phx_buf_release", NoneType](_optr(handle))
+        external_call["stolas_buf_release", NoneType](_optr(handle))
 
 
 @always_inline
 def pal_buf_refcount(handle: Int) -> Int64:
-    return 0 if handle == 0 else external_call["phx_buf_refcount", Int64](_optr(handle))
+    return 0 if handle == 0 else external_call["stolas_buf_refcount", Int64](_optr(handle))
 
 
 @always_inline
 def pal_buf_data(handle: Int) -> Int:
-    return 0 if handle == 0 else external_call["phx_buf_data", Int](_optr(handle))
+    return 0 if handle == 0 else external_call["stolas_buf_data", Int](_optr(handle))
 
 
 @always_inline
 def pal_buf_size(handle: Int) -> Int:
-    return 0 if handle == 0 else Int(external_call["phx_buf_size", UInt64](_optr(handle)))
+    return 0 if handle == 0 else Int(external_call["stolas_buf_size", UInt64](_optr(handle)))
 
 
 struct MappedFile(Movable):
@@ -237,7 +237,7 @@ struct MappedFile(Movable):
         var out_data: Int = 0
         var out_size: UInt64 = 0
         var out_mmap: UInt32 = 0
-        var rc = external_call["phx_file_read_open", Int32](
+        var rc = external_call["stolas_file_read_open", Int32](
             _u8_in(cpath), Pointer(to=out_data), Pointer(to=out_size), Pointer(to=out_mmap)
         )
         pal_free_aligned(cpath)
@@ -254,7 +254,7 @@ struct MappedFile(Movable):
 
     def __deinit__(deinit self):
         if self.data_addr != 0:
-            external_call["phx_file_read_close", NoneType](
+            external_call["stolas_file_read_close", NoneType](
                 Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=self.data_addr),
                 UInt64(self.size),
                 self.is_mmap,
@@ -269,7 +269,7 @@ def pal_file_write_all(path: String, data_addr: Int, size: Int) raises:
     var cpath = _alloc_cstr(path)
     if cpath == 0:
         raise Error("Failed to allocate path buffer")
-    var rc = external_call["phx_file_write_all", Int32](
+    var rc = external_call["stolas_file_write_all", Int32](
         _u8_in(cpath), _u8_in(data_addr), UInt64(size)
     )
     pal_free_aligned(cpath)
@@ -286,7 +286,7 @@ struct BufferedWriter(Movable):
         var cpath = _alloc_cstr(path)
         if cpath == 0:
             raise Error("Failed to allocate path buffer")
-        var h = external_call["phx_writer_open", Int](_u8_in(cpath))
+        var h = external_call["stolas_writer_open", Int](_u8_in(cpath))
         pal_free_aligned(cpath)
         if h == 0:
             raise Error("Failed to open output file for writing: " + path)
@@ -298,7 +298,7 @@ struct BufferedWriter(Movable):
     def write_raw(self, data_addr: Int, byte_len: Int) raises:
         if byte_len <= 0:
             return
-        var rc = external_call["phx_writer_write", Int32](
+        var rc = external_call["stolas_writer_write", Int32](
             _optr(self.handle), _u8_in(data_addr), UInt64(byte_len)
         )
         if rc != PHX_PAL_OK:
@@ -313,19 +313,19 @@ struct BufferedWriter(Movable):
 
     def flush(self) raises:
         if self.handle != 0:
-            if external_call["phx_writer_flush", Int32](_optr(self.handle)) != PHX_PAL_OK:
+            if external_call["stolas_writer_flush", Int32](_optr(self.handle)) != PHX_PAL_OK:
                 raise Error("Buffered flush failed")
 
     def close(mut self) raises:
         if self.handle != 0:
             var h = self.handle
             self.handle = 0
-            if external_call["phx_writer_close", Int32](_optr(h)) != PHX_PAL_OK:
+            if external_call["stolas_writer_close", Int32](_optr(h)) != PHX_PAL_OK:
                 raise Error("Buffered close failed")
 
     def __deinit__(deinit self):
         if self.handle != 0:
-            _ = external_call["phx_writer_close", Int32](_optr(self.handle))
+            _ = external_call["stolas_writer_close", Int32](_optr(self.handle))
 
 
 def pal_dlpack_export_plane(
@@ -333,7 +333,7 @@ def pal_dlpack_export_plane(
     dtype_code: UInt8, dtype_bits: UInt8, ndim: Int32, shape_addr: Int,
     strides_addr: Int, flags: UInt64 = 0,
 ) -> Int:
-    return external_call["phx_dlpack_export_plane", Int](
+    return external_call["stolas_dlpack_export_buffer", Int](
         _optr(buf_handle), UInt64(byte_offset), device_type, device_id,
         dtype_code, dtype_bits, ndim,
         Pointer[Int64, ImmutAnyOrigin](unsafe_from_address=shape_addr),
@@ -344,7 +344,7 @@ def pal_dlpack_export_plane(
 
 def pal_dlpack_release(dlpack_addr: Int):
     if dlpack_addr != 0:
-        external_call["phx_dlpack_consume_and_release", NoneType](_optr(dlpack_addr))
+        external_call["stolas_dlpack_consume_and_release", NoneType](_optr(dlpack_addr))
 
 
 # ==================== GPU Compute Backend (CUDA Driver + NVRTC) ====================
@@ -707,15 +707,15 @@ def pal_gpu_nv12_pack_pitch(
 
 
 def pal_install_signal_handlers():
-    external_call["phx_install_signal_handlers", NoneType]()
+    external_call["stolas_install_signal_handlers", NoneType]()
 
 
 def pal_signal_stop_requested() -> Int32:
-    return external_call["phx_signal_stop_requested", Int32]()
+    return external_call["stolas_signal_stop_requested", Int32]()
 
 
 def pal_signal_reset():
-    external_call["phx_signal_reset", NoneType]()
+    external_call["stolas_signal_reset", NoneType]()
 
 
 def pal_stream_open_read(path: String) -> Int32:
@@ -723,17 +723,17 @@ def pal_stream_open_read(path: String) -> Int32:
     if cpath == 0:
         return -1
     var fd: Int32 = -1
-    var rc = external_call["phx_stream_open_read", Int32](_u8_in(cpath), Pointer(to=fd))
+    var rc = external_call["stolas_stream_open_read", Int32](_u8_in(cpath), Pointer(to=fd))
     pal_free_aligned(cpath)
     return fd if rc == PHX_PAL_OK else -1
 
 
 def pal_stream_read_exact(fd: Int32, dst_addr: Int, nbytes: Int64) -> Int64:
-    return external_call["phx_stream_read_exact", Int64](fd, _u8_out(dst_addr), nbytes)
+    return external_call["stolas_stream_read_exact", Int64](fd, _u8_out(dst_addr), nbytes)
 
 
 def pal_stream_close_read(fd: Int32):
-    external_call["phx_stream_close_read", NoneType](fd)
+    external_call["stolas_stream_close_read", NoneType](fd)
 
 
 # ==================== Cross-Vendor Vulkan Compute Backend ====================

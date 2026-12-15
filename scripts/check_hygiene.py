@@ -76,7 +76,7 @@ def check_mojo_sources(errors: list[str]) -> int:
 def check_markdown_links(errors: list[str]) -> int:
     md_files = [
         p for p in sorted(ROOT.rglob("*.md"))
-        if ".pixi" not in p.parts and "build" not in p.parts
+        if ".pixi" not in p.parts and "build" not in p.parts and "deps" not in p.parts
     ]
     for path in md_files:
         text = path.read_text(encoding="utf-8")

@@ -1,0 +1,3 @@
+[submodule "deps/stolas"]
+	path = deps/stolas
+	url = https://github.com/calinrus-dev/stolas.git
