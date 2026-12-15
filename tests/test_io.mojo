@@ -15,10 +15,13 @@ from phx_io import (
     BitWriter,
     IvfReader,
     IvfWriter,
+    MkvDemuxer,
+    MkvMuxTrack,
     WavReader,
     Y4mReader,
     Y4mWriter,
     probe_mp4_buffer,
+    write_mkv_file,
     write_wav_file,
 )
 
@@ -189,10 +192,75 @@ def test_mp4_probe_synthetic() raises:
     assert_equal(Int(res.tracks[0].timescale), 90000)
 
 
+def test_mkv_roundtrip() raises:
+    var path = "/tmp/phx_test_roundtrip.mkv"
+    var tracks = List[MkvMuxTrack]()
+    var vpriv = List[UInt8]()
+    vpriv.append(0x81)
+    vpriv.append(0x04)
+    vpriv.append(0x0C)
+    vpriv.append(0x00)
+    var vt = MkvMuxTrack(1, 1, "V_AV1", vpriv^, 320, 180)
+    var p0 = BufferRef(8)
+    var ptr0 = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=p0.data_addr())
+    for i in range(8):
+        ptr0[unsafe_offset=i] = UInt8(0xA0 + i)
+    vt.append_frame(p0^, 8, 0, True)
+    var p1 = BufferRef(6)
+    var ptr1 = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=p1.data_addr())
+    for i in range(6):
+        ptr1[unsafe_offset=i] = UInt8(0xB0 + i)
+    vt.append_frame(p1^, 6, 33, False)
+    tracks.append(vt^)
+
+    var apriv = List[UInt8]()
+    apriv.append(0x4F)
+    apriv.append(0x70)
+    var at = MkvMuxTrack(2, 2, "A_OPUS", apriv^, 0, 0, 48000, 2)
+    var pa = BufferRef(4)
+    var ptra = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=pa.data_addr())
+    ptra[unsafe_offset=0] = 0x11
+    ptra[unsafe_offset=1] = 0x22
+    ptra[unsafe_offset=2] = 0x33
+    ptra[unsafe_offset=3] = 0x44
+    at.append_frame(pa^, 4, 20, True)
+    tracks.append(at^)
+
+    var written = write_mkv_file(path, tracks, is_webm=False)
+    assert_equal(written, 3)
+
+    var dm = MkvDemuxer(path)
+    assert_equal(dm.doc_type, "matroska")
+    assert_equal(len(dm.tracks), 2)
+    var vi = dm.find_video_track()
+    var ai = dm.find_audio_track()
+    assert_true(vi >= 0 and ai >= 0)
+    assert_equal(dm.tracks[vi].codec_id, "V_AV1")
+    assert_equal(dm.tracks[vi].width, 320)
+    assert_equal(dm.tracks[vi].height, 180)
+    assert_equal(len(dm.tracks[vi].codec_private), 4)
+    assert_equal(len(dm.tracks[vi].samples), 2)
+    assert_true(dm.tracks[vi].samples[0].is_keyframe)
+    assert_true(not dm.tracks[vi].samples[1].is_keyframe)
+    assert_equal(Int(dm.tracks[vi].samples[1].pts_ms), 33)
+    var rp = dm.read_packet(vi, 0)
+    assert_equal(rp.byte_len, 8)
+    var rptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=rp.data_addr())
+    assert_equal(Int(rptr[unsafe_offset=0]), 0xA0)
+    assert_equal(Int(rptr[unsafe_offset=7]), 0xA7)
+    keep(rp)
+    assert_equal(dm.tracks[ai].codec_id, "A_OPUS")
+    assert_equal(dm.tracks[ai].sample_rate, 48000)
+    assert_equal(dm.tracks[ai].channels, 2)
+    assert_equal(len(dm.tracks[ai].samples), 1)
+    assert_equal(Int(dm.tracks[ai].samples[0].pts_ms), 20)
+
+
 def main() raises:
     test_bitstream_primitives()
     test_y4m_roundtrip()
     test_wav_roundtrip()
     test_ivf_roundtrip()
     test_mp4_probe_synthetic()
-    print("PASS test_io | BitReader/Writer, Y4M zero-copy, WAV PCM/F32, IVF, ISOBMFF/MP4 probe")
+    test_mkv_roundtrip()
+    print("PASS test_io | BitReader/Writer, Y4M zero-copy, WAV PCM/F32, IVF, ISOBMFF/MP4, Matroska/WebM EBML")

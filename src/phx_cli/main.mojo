@@ -14,7 +14,7 @@ from phx_cli.transcode_cmd import cmd_devices, cmd_transcode
 
 
 def print_help():
-    print("Phoenix 0.3.0 — Clean-room data-oriented multimedia engine in Mojo 1.2")
+    print("Phoenix 0.4.0 — Clean-room data-oriented multimedia engine in Mojo 1.2")
     print("")
     print("Usage:")
     print("  phoenix devices [--json]")
@@ -22,8 +22,8 @@ def print_help():
     print("  phoenix validate <file>")
     print("  phoenix remux <input> -o <output> [--track ID] [--trim START..END]")
     print(
-        '  phoenix transcode <input> -o <output> [--vcodec av1|h264] [--acodec opus|copy|none]'
-        ' [--preset N] [--crf N] [--bitrate 2000k] [--abitrate 128k] [-p "<expr>"] [--gpu] [-t N]'
+        '  phoenix transcode <input> -o <output> [--vcodec av1|h264|h264_nvenc|hevc_nvenc]'
+        ' [--acodec opus|flac|copy|none] [--preset N] [--crf N] [--bitrate 2000k] [--abitrate 128k] [-p "<expr>"] [--gpu] [-t N]'
     )
     print(
         '  phoenix run <input> -p "<expr>" [-o <output>] [--gpu] [--explain] [--dry-run] [--threads N]'
@@ -53,7 +53,7 @@ def _dispatch() raises:
         return
 
     if cmd == "--version" or cmd == "-V":
-        print("phoenix 0.3.0 (Mojo 1.2)")
+        print("phoenix 0.4.0 (Mojo 1.2)")
         return
 
     if cmd == "devices":

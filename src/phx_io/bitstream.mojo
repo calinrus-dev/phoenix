@@ -210,6 +210,10 @@ struct BitWriter(Movable):
         self.write_u32_le(UInt32(v & 0xFFFFFFFF))
         self.write_u32_le(UInt32((v >> 32) & 0xFFFFFFFF))
 
+    def write_u64_be(mut self, v: UInt64):
+        self.write_u32_be(UInt32((v >> 32) & 0xFFFFFFFF))
+        self.write_u32_be(UInt32(v & 0xFFFFFFFF))
+
     def write_leb128(mut self, v_in: UInt64):
         self.align_zero()
         var v = v_in

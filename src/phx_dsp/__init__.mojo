@@ -22,6 +22,7 @@ from .gpu_pipeline import (
     GpuPipelineRunner,
     GpuVideoFrame,
     execute_gpu_fused_vram,
+    execute_gpu_nv12_vram,
     gpu_init_device,
     gpu_sync_stream,
     probe_gpu_device,

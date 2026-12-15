@@ -6,11 +6,16 @@ from phx_core import (
     AudioFrame,
     BufferRef,
     DOMAIN_HOST_LINEAR,
+    PHX_CODEC_OK,
     PKT_FLAG_KEYFRAME,
     Packet,
     Rational64,
     SAMPLE_F32_INTERLEAVED,
     copy_bytes,
+    pal_flac_decode_file,
+    pal_flac_decode_mem,
+    pal_flac_encode_file,
+    pal_free_aligned,
     pal_opusdec_close,
     pal_opusdec_decode_f32,
     pal_opusdec_open,
@@ -181,3 +186,64 @@ struct OpusEncoder(Movable):
             object_id=0,
             flags=PKT_FLAG_KEYFRAME,
         )
+
+
+def encode_flac_file(
+    out_path: String,
+    ref frame: AudioFrame,
+    bits_per_sample: Int = 16,
+    compression_level: Int = 5,
+) raises:
+    """Writes an AudioFrame (F32 interleaved) as a lossless native `.flac` file via libFLAC."""
+    if frame.format.sample_format != SAMPLE_F32_INTERLEAVED:
+        raise Error("FLAC encoder requires Float32 interleaved AudioFrame")
+    var rc = pal_flac_encode_file(
+        out_path,
+        frame.storage.data_addr(),
+        UInt64(frame.num_samples),
+        Int32(frame.format.sample_rate),
+        Int32(frame.format.channels),
+        Int32(bits_per_sample),
+        Int32(compression_level),
+    )
+    keep(frame)
+    if rc != PHX_CODEC_OK:
+        raise Error("FLAC encode failed (libFLAC unavailable or invalid path): " + out_path)
+
+
+def _unpack_decoded_flac(ref slots: List[Int64]) raises -> AudioFrame:
+    var pcm_addr = Int(slots[0])
+    var n_samples = Int(slots[1])
+    var p32 = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=Int(slots.unsafe_ptr()))
+    var sr = Int(p32[unsafe_offset=4])
+    var ch = Int(p32[unsafe_offset=5])
+    keep(slots)
+    if pcm_addr == 0 or n_samples <= 0 or sr <= 0 or ch <= 0:
+        pal_free_aligned(pcm_addr)
+        raise Error("FLAC decoder produced empty audio stream")
+    var fmt = AudioFormat(sr, ch, SAMPLE_F32_INTERLEAVED, DOMAIN_HOST_LINEAR)
+    var out = AudioFrame(fmt, n_samples, pts=0, timebase=Rational64(1, Int64(sr)))
+    copy_bytes(out.storage.data_addr(), pcm_addr, n_samples * ch * 4)
+    pal_free_aligned(pcm_addr)
+    keep(out)
+    return out^
+
+
+def decode_flac_file(in_path: String) raises -> AudioFrame:
+    """Decodes a native `.flac` file into a 64B-aligned Float32 interleaved AudioFrame."""
+    var slots = List[Int64](length=4, fill=0)  # 32 bytes = sizeof(PhxDecodedFlac)
+    var rc = pal_flac_decode_file(in_path, Int(slots.unsafe_ptr()))
+    if rc != PHX_CODEC_OK:
+        keep(slots)
+        raise Error("FLAC decode failed for: " + in_path)
+    return _unpack_decoded_flac(slots)
+
+
+def decode_flac_mem(data_addr: Int, byte_len: Int) raises -> AudioFrame:
+    """Decodes an in-memory FLAC stream (e.g., extracted from MKV) into Float32 AudioFrame."""
+    var slots = List[Int64](length=4, fill=0)
+    var rc = pal_flac_decode_mem(data_addr, UInt64(byte_len), Int(slots.unsafe_ptr()))
+    if rc != PHX_CODEC_OK:
+        keep(slots)
+        raise Error("In-memory FLAC decode failed")
+    return _unpack_decoded_flac(slots)

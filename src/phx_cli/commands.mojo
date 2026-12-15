@@ -64,6 +64,7 @@ from phx_io import (
     rd_fourcc,
     write_wav_file,
 )
+from phx_cli.container_cmds import cmd_probe_extra
 
 
 def _starts_with_ascii(ptr: Pointer[UInt8, ImmutAnyOrigin], size: Int, lit: String) -> Bool:
@@ -79,6 +80,10 @@ def _starts_with_ascii(ptr: Pointer[UInt8, ImmutAnyOrigin], size: Int, lit: Stri
 def _detect_container(ptr: Pointer[UInt8, ImmutAnyOrigin], size: Int) -> String:
     if _starts_with_ascii(ptr, size, "YUV4MPEG2 "):
         return "y4m"
+    if size >= 4 and ptr[unsafe_offset=0] == 0x1A and ptr[unsafe_offset=1] == 0x45 and ptr[unsafe_offset=2] == 0xDF and ptr[unsafe_offset=3] == 0xA3:
+        return "mkv"
+    if _starts_with_ascii(ptr, size, "fLaC"):
+        return "flac"
     if size >= 12 and rd_fourcc(ptr, 0) == "RIFF" and rd_fourcc(ptr, 8) == "WAVE":
         return "wav"
     if size >= 32 and rd_fourcc(ptr, 0) == "DKIF":
@@ -279,6 +284,12 @@ def cmd_probe(path: String, as_json: Bool, show_boxes: Bool) raises:
                         + String(b.size)
                         + " B)"
                     )
+        return
+
+    if kind == "mkv" or kind == "flac":
+        var fsz = f.size
+        keep(f)
+        cmd_probe_extra(path, kind, as_json, fsz)
         return
 
     raise Error("Unrecognized media container format: " + path)

@@ -56,6 +56,8 @@ int32_t  phx_gpu_init(int32_t device_id);
 void     phx_gpu_shutdown(void);
 int32_t  phx_gpu_sync(void);
 const char* phx_gpu_last_error(void);
+void*    phx_gpu_get_cuda_context(void);
+void*    phx_gpu_get_cuda_stream(void);
 
 /* Refcounted VRAM buffer handle (opaque PhxGpuBufferBlock*). */
 void*    phx_gpu_buf_alloc(uint64_t byte_size);
@@ -94,6 +96,25 @@ int32_t phx_gpu_exec_video_plan(
     uint64_t dst_p0_dev, int32_t dst_s0,
     uint64_t dst_p1_dev, int32_t dst_s1,
     uint64_t dst_p2_dev, int32_t dst_s2
+);
+
+/*
+ * Zero-copy NV12 VRAM <-> NV12 VRAM fused filter pipeline (for NVDEC -> CUDA -> NVENC).
+ * Reads semi-planar NV12 (src_y_dev, src_uv_dev, src_pitch) and writes NV12 (dst_y_dev, dst_uv_dev, dst_pitch).
+ */
+int32_t phx_gpu_exec_nv12_plan(
+    const PhxGpuVideoPlan* plan,
+    uint64_t src_y_dev, uint64_t src_uv_dev, int32_t src_pitch,
+    uint64_t dst_y_dev, uint64_t dst_uv_dev, int32_t dst_pitch
+);
+
+/* Converts planar YUV420p VRAM frame into semi-planar NV12 VRAM buffer (for feeding NVENC). */
+int32_t phx_gpu_yuv420_to_nv12(
+    uint64_t src_y_dev, int32_t src_y_stride,
+    uint64_t src_u_dev, int32_t src_u_stride,
+    uint64_t src_v_dev, int32_t src_v_stride,
+    uint64_t dst_y_dev, uint64_t dst_uv_dev, int32_t dst_pitch,
+    int32_t width, int32_t height
 );
 
 #ifdef __cplusplus

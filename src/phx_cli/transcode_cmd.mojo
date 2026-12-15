@@ -6,29 +6,24 @@ from phx_codec import (
     Av1Encoder,
     H264Decoder,
     H264Encoder,
-    OpusDecoder,
-    OpusEncoder,
     annexb_to_avcc,
     avcc_sample_to_annexb,
     build_avcc_payload,
     codec_caps_summary,
     extract_avcc_from_stsd,
     has_dav1d,
+    has_flac,
+    has_nvdec,
+    has_nvenc,
     has_openh264,
     has_opus,
     has_svtav1,
 )
 from phx_core import (
-    AudioFormat,
-    AudioFrame,
     BufferRef,
-    DOMAIN_HOST_LINEAR,
     MappedFile,
     PIX_YUV420P,
-    Packet,
     Rational64,
-    SAMPLE_F32_INTERLEAVED,
-    VideoFormat,
     VideoFrame,
     copy_bytes,
     pal_cpu_count,
@@ -53,17 +48,16 @@ from phx_io import (
     IvfWriter,
     Mp4Demuxer,
     Mp4EncodedTrack,
-    WavReader,
     Y4mReader,
     Y4mWriter,
-    build_audio_stsd_entry,
     build_av1c_payload,
     build_visual_stsd_entry,
     parse_obu_packet,
     rd_fourcc,
     write_encoded_faststart_mp4,
-    write_wav_file,
 )
+from phx_cli.audio_transcode import transcode_audio_route
+from phx_cli.hw_transcode import run_async_av1_mp4_to_mp4, run_hw_vram_transcode
 
 
 def cmd_devices(as_json: Bool):
@@ -95,6 +89,12 @@ def cmd_devices(as_json: Bool):
             + ("true" if has_openh264() else "false")
             + ',"opus":'
             + ("true" if has_opus() else "false")
+            + ',"flac":'
+            + ("true" if has_flac() else "false")
+            + ',"nvdec":'
+            + ("true" if has_nvdec() else "false")
+            + ',"nvenc":'
+            + ("true" if has_nvenc() else "false")
             + "}}"
         )
         return
@@ -117,6 +117,10 @@ def _detect_input_kind(path: String) raises -> String:
                 break
         if is_y4m:
             kind = "y4m"
+    if kind == "unknown" and sz >= 4 and ptr[unsafe_offset=0] == 0x1A and ptr[unsafe_offset=1] == 0x45 and ptr[unsafe_offset=2] == 0xDF and ptr[unsafe_offset=3] == 0xA3:
+        kind = "mkv"
+    if kind == "unknown" and sz >= 4 and rd_fourcc(ptr, 0) == "fLaC":
+        kind = "flac"
     if kind == "unknown" and sz >= 12 and rd_fourcc(ptr, 0) == "RIFF" and rd_fourcc(ptr, 8) == "WAVE":
         kind = "wav"
     if kind == "unknown" and sz >= 32 and rd_fourcc(ptr, 0) == "DKIF":
@@ -442,123 +446,6 @@ struct _StreamTranscodeSink(Movable):
             out_tracks.append(trk^)
 
 
-def _transcode_audio_only(
-    in_path: String,
-    in_kind: String,
-    out_path: String,
-    abitrate_bps: Int,
-) raises:
-    var t0 = pal_time_ns()
-    if in_kind == "wav" and out_path.endswith(".mp4"):
-        var reader = WavReader(in_path)
-        var sr = reader.info.sample_rate
-        var ch = reader.info.channels
-        if sr != 48000 and sr != 24000 and sr != 16000 and sr != 12000 and sr != 8000:
-            raise Error("Opus encoder requires 48000/24000/16000/12000/8000 Hz input, got " + String(sr))
-        var frame = reader.read_all_f32_interleaved()
-        keep(reader)
-
-        var enc = OpusEncoder(sr, ch, abitrate_bps)
-        var dops = enc.dops_payload()
-        var stsd = build_audio_stsd_entry("Opus", sr, ch, "dOps", dops)
-        var trk = Mp4EncodedTrack("soun", "Opus", UInt32(sr), 0, 0, stsd^)
-
-        var frame_sz = sr // 50  # 20ms standard Opus frame
-        var pos = 0
-        var pad_buf = List[Float32](length=frame_sz * ch, fill=0.0)
-        var src_p = frame.f32_ptr()
-        while pos < frame.num_samples:
-            var rem = frame.num_samples - pos
-            var pkt: Packet
-            if rem >= frame_sz:
-                pkt = enc.encode_frame_f32(
-                    frame.storage.data_addr() + pos * ch * 4, frame_sz, Int64(pos)
-                )
-            else:
-                for k in range(frame_sz * ch):
-                    pad_buf[k] = src_p[unsafe_offset=pos * ch + k] if k < rem * ch else Float32(0.0)
-                pkt = enc.encode_frame_f32(Int(pad_buf.unsafe_ptr()), frame_sz, Int64(pos))
-                keep(pad_buf)
-            trk.append_sample(
-                pkt.payload.copy(), pkt.byte_len, Int64(pos), Int64(pos), Int32(frame_sz), True
-            )
-            pos += frame_sz
-        keep(frame)
-
-        var tracks = List[Mp4EncodedTrack]()
-        tracks.append(trk^)
-        var npkts = write_encoded_faststart_mp4(out_path, tracks)
-        var dt_ms = Float64(pal_time_ns() - t0) / 1e6
-        print(
-            "DONE transcode | wav->mp4(Opus faststart) packets="
-            + String(npkts)
-            + " sr="
-            + String(sr)
-            + " ch="
-            + String(ch)
-            + " time_ms="
-            + String(dt_ms)
-        )
-        return
-
-    if in_kind == "mp4" and out_path.endswith(".wav"):
-        var demux = Mp4Demuxer(in_path)
-        var a_idx = demux.find_audio_track()
-        if a_idx < 0:
-            raise Error("Input MP4 contains no audio track: " + in_path)
-        var cc = demux.tracks[a_idx].codec_fourcc
-        if cc != "Opus":
-            raise Error("Unsupported MP4 audio codec for software decode: '" + cc + "' (supported: Opus)")
-        var sr = demux.tracks[a_idx].audio_sample_rate
-        if sr != 48000 and sr != 24000 and sr != 16000 and sr != 12000 and sr != 8000:
-            sr = Int(demux.tracks[a_idx].timescale)
-        if sr != 48000 and sr != 24000 and sr != 16000 and sr != 12000 and sr != 8000:
-            sr = 48000
-        var ch = demux.tracks[a_idx].audio_channels if demux.tracks[a_idx].audio_channels > 0 else 2
-        var dec = OpusDecoder(sr, ch)
-        var ns = len(demux.tracks[a_idx].samples)
-        var pcm_all = List[Float32](capacity=ns * (sr // 50) * ch)
-        for si in range(ns):
-            var pkt = demux.read_packet(a_idx, si)
-            var af = dec.decode_packet(pkt.data_addr(), pkt.byte_len, pkt.pts)
-            keep(pkt)
-            var fp = af.f32_ptr()
-            for k in range(af.num_samples * ch):
-                pcm_all.append(fp[unsafe_offset=k])
-            keep(af)
-        keep(demux)
-
-        var total_samples = len(pcm_all) // ch
-        var fmt = AudioFormat(sr, ch, SAMPLE_F32_INTERLEAVED, DOMAIN_HOST_LINEAR)
-        var out_af = AudioFrame(fmt, total_samples if total_samples > 0 else 1)
-        if total_samples > 0:
-            copy_bytes(out_af.storage.data_addr(), Int(pcm_all.unsafe_ptr()), total_samples * ch * 4)
-        keep(pcm_all)
-        write_wav_file(
-            out_path,
-            sr,
-            ch,
-            SAMPLE_F32_INTERLEAVED,
-            out_af.storage.data_addr(),
-            total_samples * ch * 4,
-        )
-        keep(out_af)
-        var dt_ms = Float64(pal_time_ns() - t0) / 1e6
-        print(
-            "DONE transcode | mp4(Opus)->wav samples="
-            + String(total_samples)
-            + " sr="
-            + String(sr)
-            + " ch="
-            + String(ch)
-            + " time_ms="
-            + String(dt_ms)
-        )
-        return
-
-    raise Error("Unsupported audio transcode combination: " + in_kind + " -> " + out_path)
-
-
 def cmd_transcode(
     in_path: String,
     out_path: String,
@@ -581,8 +468,16 @@ def cmd_transcode(
     var bitrate_bps = _parse_bitrate_bps(bitrate_spec)
     var abitrate_bps = _parse_bitrate_bps(abitrate_spec)
 
-    if in_kind == "wav" or out_path.endswith(".wav"):
-        _transcode_audio_only(in_path, in_kind, out_path, abitrate_bps)
+    if in_kind == "wav" or in_kind == "flac" or out_path.endswith(".wav") or out_path.endswith(".flac"):
+        transcode_audio_route(in_path, in_kind, out_path, abitrate_bps)
+        return
+
+    var vc = String(vcodec.strip()).lower()
+    if vc == "h264_nvenc" or vc == "hevc_nvenc":
+        run_hw_vram_transcode(
+            in_path, in_kind, out_path, vc, acodec, pipe_expr,
+            bitrate_bps, keyint, preset, max_frames,
+        )
         return
 
     var out_kind: String
@@ -593,9 +488,8 @@ def cmd_transcode(
     elif out_path.endswith(".mp4"):
         out_kind = "mp4"
     else:
-        raise Error("Unsupported transcode output extension: " + out_path + " (use .mp4, .ivf, .y4m, or .wav)")
+        raise Error("Unsupported transcode output extension: " + out_path + " (use .mp4, .mkv, .ivf, .y4m, .wav, or .flac)")
 
-    var vc = String(vcodec.strip()).lower()
     if vc.byte_length() == 0:
         vc = "raw" if out_kind == "y4m" else "av1"
     if out_kind == "ivf" and vc != "av1":
@@ -689,11 +583,25 @@ def cmd_transcode(
         var v_idx = demux.find_video_track()
         if v_idx < 0:
             raise Error("Input MP4 has no video track: " + in_path)
+        var cc = demux.tracks[v_idx].codec_fourcc
+        # Async decoupled multi-threaded fast path for software AV1->AV1 MP4 transcode!
+        if (
+            cc == "av01"
+            and out_kind == "mp4"
+            and vc == "av1"
+            and (not use_gpu)
+            and demux.tracks[v_idx].width > 0
+            and demux.tracks[v_idx].height > 0
+        ):
+            run_async_av1_mp4_to_mp4(
+                demux, v_idx, out_path, acodec, pipe_expr,
+                preset, crf, keyint, threads, max_frames, t0,
+            )
+            return
         var fps = _infer_fps_from_mp4(demux, v_idx)
         var sink = _StreamTranscodeSink(
             out_path, out_kind, vc, pipe_expr, use_gpu, preset, crf, bitrate_bps, keyint, threads, fps[0], fps[1]
         )
-        var cc = demux.tracks[v_idx].codec_fourcc
         var ns = len(demux.tracks[v_idx].samples)
 
         if cc == "av01":

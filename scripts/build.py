@@ -18,6 +18,7 @@ PAL_SOURCES = (
     PAL_DIR / "phx_pal.c",
     PAL_DIR / "phx_gpu.c",
     PAL_DIR / "phx_codecs.c",
+    PAL_DIR / "phx_nvcodec.c",
 )
 PAL_LIB = BUILD_DIR / "libphoenix_pal.a"
 CLI_BIN = BUILD_DIR / "phoenix"
@@ -27,6 +28,7 @@ OPTIONAL_CODECS: tuple[tuple[str, str], ...] = (
     ("SvtAv1Enc", "PHX_HAVE_SVTAV1"),
     ("openh264", "PHX_HAVE_OPENH264"),
     ("opus", "PHX_HAVE_OPUS"),
+    ("flac", "PHX_HAVE_FLAC"),
 )
 
 
@@ -132,6 +134,8 @@ def build_pal() -> Path:
         ]
         if src.name == "phx_codecs.c":
             cmd.extend(codec_cf)
+        elif src.name == "phx_nvcodec.c":
+            cmd.append("-Wno-unused-const-variable")
         cmd.extend(["-c", str(src), "-o", str(obj)])
         _run(cmd, env=_mojo_env())
         objs.append(str(obj))
@@ -153,6 +157,7 @@ def test_pal() -> None:
         "-Wall",
         "-Wextra",
         "-Werror",
+        "-Wno-unused-const-variable",
         "-fsanitize=address,undefined",
         "-fno-omit-frame-pointer",
         "-pthread",

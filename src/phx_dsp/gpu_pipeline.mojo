@@ -13,6 +13,7 @@ from phx_core import (
     VideoFormat,
     VideoFrame,
     align_up_64,
+    pal_gpu_exec_nv12_plan,
     pal_gpu_exec_video_plan,
     pal_gpu_init,
     pal_gpu_last_error,
@@ -315,6 +316,33 @@ def execute_gpu_fused_vram(
     keep(dst)
     if rc != PHX_PAL_OK:
         raise Error("GPU fused kernel launch failed: " + pal_gpu_last_error())
+
+
+def execute_gpu_nv12_vram(
+    ref plan: FusedVideoPlan,
+    src_w: Int,
+    src_h: Int,
+    src_y_dev: UInt64,
+    src_uv_dev: UInt64,
+    src_pitch: Int,
+    dst_y_dev: UInt64,
+    dst_uv_dev: UInt64,
+    dst_pitch: Int,
+) raises:
+    """Zero-copy NV12 VRAM -> NV12 VRAM fused CUDA pipeline (for NVDEC -> CUDA -> NVENC)."""
+    var packed = _pack_gpu_video_plan(plan, src_w, src_h)
+    var rc = pal_gpu_exec_nv12_plan(
+        Int(packed.unsafe_ptr()),
+        src_y_dev,
+        src_uv_dev,
+        Int32(src_pitch),
+        dst_y_dev,
+        dst_uv_dev,
+        Int32(dst_pitch),
+    )
+    keep(packed)
+    if rc != PHX_PAL_OK:
+        raise Error("GPU NV12 fused kernel launch failed: " + pal_gpu_last_error())
 
 
 struct GpuPipelineRunner(Movable):

@@ -266,6 +266,29 @@ struct Av1Encoder(Movable):
         if rc != PHX_CODEC_OK:
             raise Error("SVT-AV1 send_frame failed (code=" + String(rc) + ")")
 
+    def send_raw_planes(
+        self,
+        y_addr: Int,
+        y_stride: Int,
+        u_addr: Int,
+        u_stride: Int,
+        v_addr: Int,
+        v_stride: Int,
+        pts: Int64,
+    ) raises:
+        var rc = pal_av1enc_send(
+            self.handle,
+            y_addr,
+            Int32(y_stride),
+            u_addr,
+            Int32(u_stride),
+            v_addr,
+            Int32(v_stride),
+            pts,
+        )
+        if rc != PHX_CODEC_OK:
+            raise Error("SVT-AV1 send_raw_planes failed (code=" + String(rc) + ")")
+
     def flush(self) raises:
         var rc = pal_av1enc_flush(self.handle)
         if rc != PHX_CODEC_OK:

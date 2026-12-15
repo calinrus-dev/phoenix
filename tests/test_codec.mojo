@@ -7,19 +7,36 @@ from phx_codec import (
     Av1Encoder,
     H264Decoder,
     H264Encoder,
+    NvDecoder,
+    NvEncoder,
     OpusDecoder,
     OpusEncoder,
     annexb_to_avcc,
     avcc_sample_to_annexb,
     build_avcc_payload,
     codec_caps_summary,
+    decode_flac_file,
+    encode_flac_file,
     has_dav1d,
+    has_flac,
+    has_nvdec,
+    has_nvenc,
     has_openh264,
     has_opus,
     has_svtav1,
     parse_avcc_payload,
 )
-from phx_core import Packet, VideoFormat, VideoFrame
+from phx_core import (
+    AudioFormat,
+    AudioFrame,
+    DOMAIN_HOST_LINEAR,
+    PHX_HW_CODEC_H264,
+    Packet,
+    SAMPLE_F32_INTERLEAVED,
+    VideoFormat,
+    VideoFrame,
+    pal_gpu_shutdown,
+)
 
 
 def _make_pattern_frame(w: Int, h: Int, idx: Int) raises -> VideoFrame:
@@ -225,8 +242,92 @@ def test_opus_roundtrip() raises:
         raise Error("Opus roundtrip audio energy check failed")
 
 
+def test_flac_lossless_roundtrip() raises:
+    if not has_flac():
+        return
+    var sr = 48000
+    var ch = 2
+    var n = 4800
+    var fmt = AudioFormat(sr, ch, SAMPLE_F32_INTERLEAVED, DOMAIN_HOST_LINEAR)
+    var src = AudioFrame(fmt, n)
+    var p = src.f32_ptr()
+    for i in range(n):
+        var t = Float64(i) / Float64(sr)
+        p[unsafe_offset=i * 2] = Float32(0.5 * sin(2.0 * 3.141592653589793 * 440.0 * t))
+        p[unsafe_offset=i * 2 + 1] = Float32(0.35 * sin(2.0 * 3.141592653589793 * 880.0 * t))
+    keep(src)
+    var path = String("/tmp/phx_test_roundtrip.flac")
+    encode_flac_file(path, src, bits_per_sample=24, compression_level=5)
+    var dec = decode_flac_file(path)
+    if dec.num_samples != n or dec.format.sample_rate != sr or dec.format.channels != ch:
+        raise Error("FLAC roundtrip metadata mismatch")
+    var dp = dec.f32_ptr()
+    var max_err: Float32 = 0.0
+    for i in range(n * ch):
+        var d = p[unsafe_offset=i] - dp[unsafe_offset=i]
+        if d < 0.0:
+            d = -d
+        if d > max_err:
+            max_err = d
+    keep(src)
+    keep(dec)
+    if max_err > 1e-4:
+        raise Error("FLAC 24-bit roundtrip error too high: " + String(max_err))
+
+
+def test_nvenc_nvdec_vram_roundtrip() raises:
+    if not (has_nvenc() and has_nvdec()):
+        return
+    var w = 320
+    var h = 180
+    var enc = NvEncoder(w, h, PHX_HW_CODEC_H264, fps_num=30, fps_den=1, bitrate_bps=2000000, keyint=30, preset=4)
+    var dec = NvDecoder(PHX_HW_CODEC_H264)
+
+    var encoded_pkts = 0
+    var mapped_vram_frames = 0
+    for i in range(8):
+        var f = _make_pattern_frame(w, h, i)
+        var opt = enc.encode_host_frame(f, Int64(i))
+        if opt:
+            var pkt = opt.take()
+            encoded_pkts += 1
+            dec.send_packet(pkt.data_addr(), pkt.byte_len, pkt.pts, eos=False)
+            keep(pkt)
+            while True:
+                var sopt = dec.map_vram_frame()
+                if not sopt:
+                    break
+                var surf = sopt.value()
+                if surf.y_dev_ptr == 0 or surf.width != w or surf.height != h:
+                    dec.unmap_vram_frame(surf)
+                    raise Error("Invalid NVDEC VRAM surface geometry")
+                dec.unmap_vram_frame(surf)
+                mapped_vram_frames += 1
+
+    # Flush NVDEC EOS
+    dec.send_packet(0, 0, 0, eos=True)
+    while True:
+        var sopt = dec.map_vram_frame()
+        if not sopt:
+            break
+        var surf = sopt.value()
+        dec.unmap_vram_frame(surf)
+        mapped_vram_frames += 1
+
+    if encoded_pkts < 6 or mapped_vram_frames < 6:
+        raise Error(
+            "NVENC/NVDEC VRAM roundtrip incomplete: encoded="
+            + String(encoded_pkts)
+            + " decoded_vram="
+            + String(mapped_vram_frames)
+        )
+
+
 def main() raises:
     test_av1_roundtrip()
     test_h264_roundtrip_and_avcc()
     test_opus_roundtrip()
+    test_flac_lossless_roundtrip()
+    test_nvenc_nvdec_vram_roundtrip()
+    pal_gpu_shutdown()
     print("PASS test_codec | caps=[" + codec_caps_summary() + "]")

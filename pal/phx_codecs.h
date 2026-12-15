@@ -27,6 +27,7 @@ extern "C" {
 #define PHX_CAP_SVTAV1    (1u << 1)
 #define PHX_CAP_OPENH264  (1u << 2)
 #define PHX_CAP_OPUS      (1u << 3)
+#define PHX_CAP_FLAC      (1u << 4)
 
 uint32_t phx_codec_caps(void);
 
@@ -139,6 +140,30 @@ int32_t phx_opusenc_encode_f32(
 );
 int32_t phx_opusenc_lookahead(void* ctx);
 void    phx_opusenc_close(void* ctx);
+
+/* -------------------- FLAC Lossless Audio (libFLAC) -------------------- */
+int32_t phx_flac_encode_file(
+    const char* path,
+    const float* pcm_f32,
+    uint64_t num_samples,
+    int32_t sample_rate,
+    int32_t channels,
+    int32_t bits_per_sample,
+    int32_t compression_level
+);
+
+/* Decoded FLAC result (caller frees pcm_f32 via phx_free_aligned). */
+typedef struct {
+    float*   pcm_f32;
+    uint64_t num_samples;
+    int32_t  sample_rate;
+    int32_t  channels;
+    int32_t  bits_per_sample;
+    int32_t  _pad;
+} PhxDecodedFlac;
+
+int32_t phx_flac_decode_file(const char* path, PhxDecodedFlac* out_flac);
+int32_t phx_flac_decode_mem(const uint8_t* data, uint64_t size, PhxDecodedFlac* out_flac);
 
 #ifdef __cplusplus
 }

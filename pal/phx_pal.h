@@ -51,6 +51,17 @@ void     phx_pool_dispatch(
 void     phx_pool_shutdown(void);
 uint32_t phx_pool_thread_count(void);
 
+/* Dedicated async pipeline stage thread & bounded MPMC ring queue (O(1) RAM overlap). */
+typedef void (*PhxThreadFn)(void* ctx);
+void*    phx_thread_spawn(PhxThreadFn fn, void* ctx);
+void     phx_thread_join(void* thread_handle);
+
+void*    phx_queue_create(uint32_t capacity);
+int32_t  phx_queue_push(void* queue, void* item);
+int32_t  phx_queue_pop(void* queue, void** out_item);
+void     phx_queue_close(void* queue);
+void     phx_queue_destroy(void* queue);
+
 /* Atomic refcounted 64B-aligned CoW buffer handle (opaque PhxBufferBlock*). */
 void*    phx_buf_alloc(uint64_t byte_size, uint64_t alignment, uint32_t zero_init);
 void     phx_buf_retain(void* handle);

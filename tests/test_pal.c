@@ -134,10 +134,44 @@ static void test_file_io_and_empty_guard(void) {
     unlink(tmp_data);
 }
 
+typedef struct {
+    void*    queue;
+    uint32_t count;
+} QueueProdCtx;
+
+static void queue_producer_fn(void* raw) {
+    QueueProdCtx* ctx = (QueueProdCtx*)raw;
+    for (uint32_t i = 1u; i <= ctx->count; ++i) {
+        assert(phx_queue_push(ctx->queue, (void*)(uintptr_t)i) == PHX_PAL_OK);
+    }
+    phx_queue_close(ctx->queue);
+}
+
+static void test_async_stage_queue_and_thread(void) {
+    void* q = phx_queue_create(4u);
+    assert(q != NULL);
+    QueueProdCtx pctx = { q, 200u };
+    void* thr = phx_thread_spawn(queue_producer_fn, &pctx);
+    assert(thr != NULL);
+
+    uint64_t sum = 0u;
+    uint32_t popped = 0u;
+    void* item = NULL;
+    while (phx_queue_pop(q, &item) == 1) {
+        sum += (uint64_t)(uintptr_t)item;
+        popped += 1u;
+    }
+    phx_thread_join(thr);
+    phx_queue_destroy(q);
+    assert(popped == 200u);
+    assert(sum == (uint64_t)200u * 201u / 2u);
+}
+
 int main(void) {
     test_pool_and_recursion();
     test_cow_buffer_and_dlpack();
     test_file_io_and_empty_guard();
-    printf("PASS pal_test | pool, CoW buffer, DLPack v1.0, mmap/empty-file/buffered writer\n");
+    test_async_stage_queue_and_thread();
+    printf("PASS pal_test | pool, async stage queue, CoW buffer, DLPack v1.0, mmap/buffered writer\n");
     return 0;
 }

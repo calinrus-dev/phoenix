@@ -350,6 +350,127 @@ void phx_pool_shutdown(void) {
     pthread_mutex_unlock(&g_pool.dispatch_mu);
 }
 
+/* ---------- Dedicated Async Stage Thread & Bounded Ring Queue ---------- */
+
+typedef struct {
+    pthread_t   tid;
+    PhxThreadFn fn;
+    void*       ctx;
+} PhxStageThread;
+
+static void* phx_stage_thread_entry(void* arg) {
+    PhxStageThread* st = (PhxStageThread*)arg;
+    st->fn(st->ctx);
+    return NULL;
+}
+
+void* phx_thread_spawn(PhxThreadFn fn, void* ctx) {
+    if (!fn) return NULL;
+    PhxStageThread* st = (PhxStageThread*)calloc(1, sizeof(PhxStageThread));
+    if (!st) return NULL;
+    st->fn = fn;
+    st->ctx = ctx;
+    if (pthread_create(&st->tid, NULL, phx_stage_thread_entry, st) != 0) {
+        free(st);
+        return NULL;
+    }
+    return (void*)st;
+}
+
+void phx_thread_join(void* thread_handle) {
+    if (!thread_handle) return;
+    PhxStageThread* st = (PhxStageThread*)thread_handle;
+    pthread_join(st->tid, NULL);
+    free(st);
+}
+
+typedef struct {
+    pthread_mutex_t mu;
+    pthread_cond_t  not_empty;
+    pthread_cond_t  not_full;
+    void**          slots;
+    uint32_t        cap;
+    uint32_t        head;
+    uint32_t        tail;
+    uint32_t        count;
+    int32_t         closed;
+} PhxRingQueue;
+
+void* phx_queue_create(uint32_t capacity) {
+    uint32_t cap = capacity > 0u ? capacity : 8u;
+    PhxRingQueue* q = (PhxRingQueue*)calloc(1, sizeof(PhxRingQueue));
+    if (!q) return NULL;
+    q->slots = (void**)calloc(cap, sizeof(void*));
+    if (!q->slots) {
+        free(q);
+        return NULL;
+    }
+    q->cap = cap;
+    pthread_mutex_init(&q->mu, NULL);
+    pthread_cond_init(&q->not_empty, NULL);
+    pthread_cond_init(&q->not_full, NULL);
+    return (void*)q;
+}
+
+int32_t phx_queue_push(void* queue, void* item) {
+    if (!queue) return PHX_PAL_ERR_INVALID;
+    PhxRingQueue* q = (PhxRingQueue*)queue;
+    pthread_mutex_lock(&q->mu);
+    while (q->count == q->cap && !q->closed) {
+        pthread_cond_wait(&q->not_full, &q->mu);
+    }
+    if (q->closed) {
+        pthread_mutex_unlock(&q->mu);
+        return PHX_PAL_ERR_IO;
+    }
+    q->slots[q->tail] = item;
+    q->tail = (q->tail + 1u) % q->cap;
+    q->count += 1u;
+    pthread_cond_signal(&q->not_empty);
+    pthread_mutex_unlock(&q->mu);
+    return PHX_PAL_OK;
+}
+
+int32_t phx_queue_pop(void* queue, void** out_item) {
+    if (!queue || !out_item) return PHX_PAL_ERR_INVALID;
+    PhxRingQueue* q = (PhxRingQueue*)queue;
+    pthread_mutex_lock(&q->mu);
+    while (q->count == 0u && !q->closed) {
+        pthread_cond_wait(&q->not_empty, &q->mu);
+    }
+    if (q->count == 0u && q->closed) {
+        *out_item = NULL;
+        pthread_mutex_unlock(&q->mu);
+        return 0; /* Drained & closed */
+    }
+    *out_item = q->slots[q->head];
+    q->head = (q->head + 1u) % q->cap;
+    q->count -= 1u;
+    pthread_cond_signal(&q->not_full);
+    pthread_mutex_unlock(&q->mu);
+    return 1; /* Item popped */
+}
+
+void phx_queue_close(void* queue) {
+    if (!queue) return;
+    PhxRingQueue* q = (PhxRingQueue*)queue;
+    pthread_mutex_lock(&q->mu);
+    q->closed = 1;
+    pthread_cond_broadcast(&q->not_empty);
+    pthread_cond_broadcast(&q->not_full);
+    pthread_mutex_unlock(&q->mu);
+}
+
+void phx_queue_destroy(void* queue) {
+    if (!queue) return;
+    PhxRingQueue* q = (PhxRingQueue*)queue;
+    pthread_cond_destroy(&q->not_empty);
+    pthread_cond_destroy(&q->not_full);
+    pthread_mutex_destroy(&q->mu);
+    free(q->slots);
+    free(q);
+}
+
 /* ---------- Atomic Refcounted 64B-Aligned CoW Buffer ---------- */
 
 typedef struct {

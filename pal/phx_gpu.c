@@ -397,6 +397,191 @@ static const char PHX_CUDA_KERNELS_SRC[] =
 "    dv_p[by * dv_s + bx] = to_u8(co.v_r * ar + co.v_g * ag + co.v_b * ab + 128.0f);\n"
 "}\n"
 "\n"
+"/* -------------------- Zero-Copy NV12 VRAM Kernels (NVDEC <-> CUDA <-> NVENC) -------------------- */\n"
+"\n"
+"__device__ __forceinline__ void load_nv12_rgb01(\n"
+"    const unsigned char* __restrict__ y_p,\n"
+"    const unsigned char* __restrict__ uv_p, int pitch,\n"
+"    int sx, int sy, int src_w, int src_h, const GpuColorCoeffs& c,\n"
+"    float& r, float& g, float& b\n"
+") {\n"
+"    int cx = sx >> 1;\n"
+"    int cw = (src_w + 1) >> 1;\n"
+"    int ch = (src_h + 1) >> 1;\n"
+"    int cy0 = sy >> 1;\n"
+"    int nbr_cy = ((sy & 1) == 0) ? (cy0 > 0 ? cy0 - 1 : 0) : (cy0 + 1 < ch ? cy0 + 1 : ch - 1);\n"
+"    int cx1 = (cx + 1 < cw) ? (cx + 1) : (cw - 1);\n"
+"    int o00 = cy0 * pitch + cx * 2;\n"
+"    int o01 = cy0 * pitch + cx1 * 2;\n"
+"    int o10 = nbr_cy * pitch + cx * 2;\n"
+"    int o11 = nbr_cy * pitch + cx1 * 2;\n"
+"    float u_h0 = (sx & 1) ? 0.5f * ((float)uv_p[o00] + (float)uv_p[o01]) : (float)uv_p[o00];\n"
+"    float v_h0 = (sx & 1) ? 0.5f * ((float)uv_p[o00 + 1] + (float)uv_p[o01 + 1]) : (float)uv_p[o00 + 1];\n"
+"    float u_h1 = (sx & 1) ? 0.5f * ((float)uv_p[o10] + (float)uv_p[o11]) : (float)uv_p[o10];\n"
+"    float v_h1 = (sx & 1) ? 0.5f * ((float)uv_p[o10 + 1] + (float)uv_p[o11 + 1]) : (float)uv_p[o10 + 1];\n"
+"    float u = 0.75f * u_h0 + 0.25f * u_h1;\n"
+"    float v = 0.75f * v_h0 + 0.25f * v_h1;\n"
+"    float yy = ((float)y_p[sy * pitch + sx] - c.y_off) * c.y_scale;\n"
+"    float uu = u - 128.0f;\n"
+"    float vv = v - 128.0f;\n"
+"    const float inv255 = 1.0f / 255.0f;\n"
+"    r = clampf((yy + c.r_v * vv) * inv255, 0.0f, 1.0f);\n"
+"    g = clampf((yy + c.g_u * uu + c.g_v * vv) * inv255, 0.0f, 1.0f);\n"
+"    b = clampf((yy + c.b_u * uu) * inv255, 0.0f, 1.0f);\n"
+"}\n"
+"\n"
+"__global__ void phx_k_yuv420_to_nv12(\n"
+"    const unsigned char* __restrict__ sy_p, int sy_s,\n"
+"    const unsigned char* __restrict__ su_p, int su_s,\n"
+"    const unsigned char* __restrict__ sv_p, int sv_s,\n"
+"    unsigned char* __restrict__ dy_p,\n"
+"    unsigned char* __restrict__ duv_p, int dpitch,\n"
+"    int w, int h\n"
+") {\n"
+"    int bx = blockIdx.x * blockDim.x + threadIdx.x;\n"
+"    int by = blockIdx.y * blockDim.y + threadIdx.y;\n"
+"    int x0 = bx * 2, y0 = by * 2;\n"
+"    if (x0 >= w || y0 >= h) return;\n"
+"    for (int oy = 0; oy < 2; ++oy) {\n"
+"        int y = y0 + oy;\n"
+"        if (y >= h) continue;\n"
+"        for (int ox = 0; ox < 2; ++ox) {\n"
+"            int x = x0 + ox;\n"
+"            if (x < w) dy_p[y * dpitch + x] = sy_p[y * sy_s + x];\n"
+"        }\n"
+"    }\n"
+"    duv_p[by * dpitch + bx * 2]     = su_p[by * su_s + bx];\n"
+"    duv_p[by * dpitch + bx * 2 + 1] = sv_p[by * sv_s + bx];\n"
+"}\n"
+"\n"
+"__global__ void phx_k_nv12_fused_noscale_nv12(\n"
+"    const unsigned char* __restrict__ sy_p,\n"
+"    const unsigned char* __restrict__ suv_p, int spitch,\n"
+"    unsigned char* __restrict__ dy_p,\n"
+"    unsigned char* __restrict__ duv_p, int dpitch,\n"
+"    int src_w, int src_h, int crop_x, int crop_y, int dst_w, int dst_h,\n"
+"    int in_matrix, int in_range, int out_matrix, int out_range,\n"
+"    int do_affine, float m00, float m01, float m02, float b0,\n"
+"    float m10, float m11, float m12, float b1,\n"
+"    float m20, float m21, float m22, float b2,\n"
+"    int do_clamp, float cmin, float cmax,\n"
+"    int do_gamma, float gamma_exp\n"
+") {\n"
+"    int bx = blockIdx.x * blockDim.x + threadIdx.x;\n"
+"    int by = blockIdx.y * blockDim.y + threadIdx.y;\n"
+"    int dx0 = bx * 2, dy0 = by * 2;\n"
+"    if (dx0 >= dst_w || dy0 >= dst_h) return;\n"
+"    if (!do_affine && !do_clamp && !do_gamma && in_matrix == out_matrix && in_range == out_range) {\n"
+"        for (int oy = 0; oy < 2; ++oy) {\n"
+"            int dy = dy0 + oy;\n"
+"            if (dy >= dst_h) continue;\n"
+"            for (int ox = 0; ox < 2; ++ox) {\n"
+"                int dx = dx0 + ox;\n"
+"                if (dx < dst_w) dy_p[dy * dpitch + dx] = sy_p[(crop_y + dy) * spitch + (crop_x + dx)];\n"
+"            }\n"
+"        }\n"
+"        int scx = (crop_x >> 1) + bx, scy = (crop_y >> 1) + by;\n"
+"        duv_p[by * dpitch + bx * 2]     = suv_p[scy * spitch + scx * 2];\n"
+"        duv_p[by * dpitch + bx * 2 + 1] = suv_p[scy * spitch + scx * 2 + 1];\n"
+"        return;\n"
+"    }\n"
+"    GpuColorCoeffs ci = make_coeffs(in_matrix, in_range);\n"
+"    GpuColorCoeffs co = make_coeffs(out_matrix, out_range);\n"
+"    float sr = 0.0f, sg = 0.0f, sb = 0.0f, cnt = 0.0f;\n"
+"    for (int oy = 0; oy < 2; ++oy) {\n"
+"        int dy = dy0 + oy;\n"
+"        if (dy >= dst_h) continue;\n"
+"        for (int ox = 0; ox < 2; ++ox) {\n"
+"            int dx = dx0 + ox;\n"
+"            if (dx >= dst_w) continue;\n"
+"            float r, g, b;\n"
+"            load_nv12_rgb01(sy_p, suv_p, spitch, crop_x + dx, crop_y + dy, src_w, src_h, ci, r, g, b);\n"
+"            apply_post(r, g, b, do_affine, m00, m01, m02, b0, m10, m11, m12, b1, m20, m21, m22, b2,\n"
+"                       do_clamp, cmin, cmax, do_gamma, gamma_exp);\n"
+"            float r255 = r * 255.0f, g255 = g * 255.0f, b255 = b * 255.0f;\n"
+"            dy_p[dy * dpitch + dx] = to_u8(co.y_r * r255 + co.y_g * g255 + co.y_b * b255 + co.y_off);\n"
+"            sr += r255; sg += g255; sb += b255; cnt += 1.0f;\n"
+"        }\n"
+"    }\n"
+"    float inv = 1.0f / cnt;\n"
+"    float ar = sr * inv, ag = sg * inv, ab = sb * inv;\n"
+"    duv_p[by * dpitch + bx * 2]     = to_u8(co.u_r * ar + co.u_g * ag + co.u_b * ab + 128.0f);\n"
+"    duv_p[by * dpitch + bx * 2 + 1] = to_u8(co.v_r * ar + co.v_g * ag + co.v_b * ab + 128.0f);\n"
+"}\n"
+"\n"
+"__global__ void phx_k_h_nv12_scale(\n"
+"    const unsigned char* __restrict__ sy_p,\n"
+"    const unsigned char* __restrict__ suv_p, int spitch,\n"
+"    float* __restrict__ tmp_r, float* __restrict__ tmp_g, float* __restrict__ tmp_b,\n"
+"    int src_w, int src_h, int crop_x, int crop_y, int crop_w, int crop_h,\n"
+"    int dst_w, int in_matrix, int in_range, int filter_kind\n"
+") {\n"
+"    int dx = blockIdx.x * blockDim.x + threadIdx.x;\n"
+"    int sy_rel = blockIdx.y * blockDim.y + threadIdx.y;\n"
+"    if (dx >= dst_w || sy_rel >= crop_h) return;\n"
+"    GpuColorCoeffs c = make_coeffs(in_matrix, in_range);\n"
+"    float scale = (float)crop_w / (float)dst_w;\n"
+"    float inv_s = (scale > 1.0f) ? (1.0f / scale) : 1.0f;\n"
+"    float center = ((float)dx + 0.5f) * scale - 0.5f;\n"
+"    float base_rad = (filter_kind == 1) ? 3.0f : 1.0f;\n"
+"    float support = base_rad * ((scale > 1.0f) ? scale : 1.0f);\n"
+"    int left = (int)floorf(center - support);\n"
+"    int right = (int)ceilf(center + support);\n"
+"    float acc_r = 0.0f, acc_g = 0.0f, acc_b = 0.0f, wsum = 0.0f;\n"
+"    int sy = crop_y + sy_rel;\n"
+"    for (int tap = left; tap <= right; ++tap) {\n"
+"        float dist = ((float)tap - center) * inv_s;\n"
+"        float w = (filter_kind == 1) ? lanczos3_w(dist) : fmaxf(0.0f, 1.0f - fabsf(dist));\n"
+"        if (w == 0.0f) continue;\n"
+"        int sx_rel = tap < 0 ? 0 : (tap >= crop_w ? crop_w - 1 : tap);\n"
+"        float r, g, b;\n"
+"        load_nv12_rgb01(sy_p, suv_p, spitch, crop_x + sx_rel, sy, src_w, src_h, c, r, g, b);\n"
+"        acc_r = fmaf(r, w, acc_r); acc_g = fmaf(g, w, acc_g); acc_b = fmaf(b, w, acc_b);\n"
+"        wsum += w;\n"
+"    }\n"
+"    float inv_w = (wsum > 1e-8f) ? (1.0f / wsum) : 1.0f;\n"
+"    int idx = sy_rel * dst_w + dx;\n"
+"    tmp_r[idx] = acc_r * inv_w; tmp_g[idx] = acc_g * inv_w; tmp_b[idx] = acc_b * inv_w;\n"
+"}\n"
+"\n"
+"__global__ void phx_k_v_scale_nv12(\n"
+"    const float* __restrict__ tmp_r, const float* __restrict__ tmp_g, const float* __restrict__ tmp_b,\n"
+"    unsigned char* __restrict__ dy_p,\n"
+"    unsigned char* __restrict__ duv_p, int dpitch,\n"
+"    int crop_h, int dst_w, int dst_h, int filter_kind, int out_matrix, int out_range,\n"
+"    int do_affine, float m00, float m01, float m02, float b0,\n"
+"    float m10, float m11, float m12, float b1,\n"
+"    float m20, float m21, float m22, float b2,\n"
+"    int do_clamp, float cmin, float cmax,\n"
+"    int do_gamma, float gamma_exp\n"
+") {\n"
+"    int bx = blockIdx.x * blockDim.x + threadIdx.x;\n"
+"    int by = blockIdx.y * blockDim.y + threadIdx.y;\n"
+"    int dx0 = bx * 2, dy0 = by * 2;\n"
+"    if (dx0 >= dst_w || dy0 >= dst_h) return;\n"
+"    GpuColorCoeffs co = make_coeffs(out_matrix, out_range);\n"
+"    float sr = 0.0f, sg = 0.0f, sb = 0.0f, cnt = 0.0f;\n"
+"    for (int oy = 0; oy < 2; ++oy) {\n"
+"        int dy = dy0 + oy;\n"
+"        if (dy >= dst_h) continue;\n"
+"        for (int ox = 0; ox < 2; ++ox) {\n"
+"            int dx = dx0 + ox;\n"
+"            if (dx >= dst_w) continue;\n"
+"            float r, g, b;\n"
+"            v_sample_rgb(tmp_r, tmp_g, tmp_b, dx, dy, dst_w, crop_h, dst_h, filter_kind, r, g, b);\n"
+"            apply_post(r, g, b, do_affine, m00, m01, m02, b0, m10, m11, m12, b1, m20, m21, m22, b2,\n"
+"                       do_clamp, cmin, cmax, do_gamma, gamma_exp);\n"
+"            float r255 = r * 255.0f, g255 = g * 255.0f, b255 = b * 255.0f;\n"
+"            dy_p[dy * dpitch + dx] = to_u8(co.y_r * r255 + co.y_g * g255 + co.y_b * b255 + co.y_off);\n"
+"            sr += r255; sg += g255; sb += b255; cnt += 1.0f;\n"
+"        }\n"
+"    }\n"
+"    float inv = 1.0f / cnt;\n"
+"    float ar = sr * inv, ag = sg * inv, ab = sb * inv;\n"
+"    duv_p[by * dpitch + bx * 2]     = to_u8(co.u_r * ar + co.u_g * ag + co.u_b * ab + 128.0f);\n"
+"    duv_p[by * dpitch + bx * 2 + 1] = to_u8(co.v_r * ar + co.v_g * ag + co.v_b * ab + 128.0f);\n"
+"}\n"
+"\n"
 "} // extern C\n";
 
 /* -------------------- Global Runtime State -------------------- */
@@ -415,6 +600,10 @@ typedef struct {
     CUfunction fn_h_yuv_scale;
     CUfunction fn_v_scale_rgb;
     CUfunction fn_v_scale_yuv420;
+    CUfunction fn_yuv420_to_nv12;
+    CUfunction fn_nv12_noscale;
+    CUfunction fn_h_nv12_scale;
+    CUfunction fn_v_scale_nv12;
     CUdeviceptr scratch_dev;
     uint64_t    scratch_cap;
     PhxGpuInfo  info;
@@ -711,7 +900,11 @@ int32_t phx_gpu_init(int32_t device_id) {
         g_gpu.cuModuleGetFunction(&g_gpu.fn_noscale_yuv420, g_gpu.mod, "phx_k_fused_noscale_yuv420") != CUDA_SUCCESS ||
         g_gpu.cuModuleGetFunction(&g_gpu.fn_h_yuv_scale, g_gpu.mod, "phx_k_h_yuv_scale") != CUDA_SUCCESS ||
         g_gpu.cuModuleGetFunction(&g_gpu.fn_v_scale_rgb, g_gpu.mod, "phx_k_v_scale_rgb") != CUDA_SUCCESS ||
-        g_gpu.cuModuleGetFunction(&g_gpu.fn_v_scale_yuv420, g_gpu.mod, "phx_k_v_scale_yuv420") != CUDA_SUCCESS) {
+        g_gpu.cuModuleGetFunction(&g_gpu.fn_v_scale_yuv420, g_gpu.mod, "phx_k_v_scale_yuv420") != CUDA_SUCCESS ||
+        g_gpu.cuModuleGetFunction(&g_gpu.fn_yuv420_to_nv12, g_gpu.mod, "phx_k_yuv420_to_nv12") != CUDA_SUCCESS ||
+        g_gpu.cuModuleGetFunction(&g_gpu.fn_nv12_noscale, g_gpu.mod, "phx_k_nv12_fused_noscale_nv12") != CUDA_SUCCESS ||
+        g_gpu.cuModuleGetFunction(&g_gpu.fn_h_nv12_scale, g_gpu.mod, "phx_k_h_nv12_scale") != CUDA_SUCCESS ||
+        g_gpu.cuModuleGetFunction(&g_gpu.fn_v_scale_nv12, g_gpu.mod, "phx_k_v_scale_nv12") != CUDA_SUCCESS) {
         gpu_set_err("cuModuleGetFunction failed for fused kernel");
         return PHX_PAL_ERR_IO;
     }
@@ -747,6 +940,17 @@ void phx_gpu_shutdown(void) {
 int32_t phx_gpu_sync(void) {
     if (!g_gpu.initialized) return PHX_PAL_ERR_INVALID;
     return (g_gpu.cuStreamSynchronize(g_gpu.stream) == CUDA_SUCCESS) ? PHX_PAL_OK : PHX_PAL_ERR_IO;
+}
+
+void* phx_gpu_get_cuda_context(void) {
+    if (!g_gpu.initialized && phx_gpu_init(0) != PHX_PAL_OK) return NULL;
+    g_gpu.cuCtxSetCurrent(g_gpu.ctx);
+    return (void*)g_gpu.ctx;
+}
+
+void* phx_gpu_get_cuda_stream(void) {
+    if (!g_gpu.initialized && phx_gpu_init(0) != PHX_PAL_OK) return NULL;
+    return (void*)g_gpu.stream;
 }
 
 /* -------------------- Refcounted VRAM Buffer & kDLCUDA DLPack -------------------- */
@@ -1021,6 +1225,99 @@ int32_t phx_gpu_exec_video_plan(
     unsigned int gh = ((unsigned int)((dst_h + 1) / 2) + by - 1u) / by;
     CUresult r = g_gpu.cuLaunchKernel(
         g_gpu.fn_v_scale_yuv420, gw, gh, 1u, bx, by, 1u, 0u, g_gpu.stream, v_args, NULL
+    );
+    return (r == CUDA_SUCCESS) ? PHX_PAL_OK : PHX_PAL_ERR_IO;
+}
+
+int32_t phx_gpu_yuv420_to_nv12(
+    uint64_t src_y_dev, int32_t src_y_stride,
+    uint64_t src_u_dev, int32_t src_u_stride,
+    uint64_t src_v_dev, int32_t src_v_stride,
+    uint64_t dst_y_dev, uint64_t dst_uv_dev, int32_t dst_pitch,
+    int32_t width, int32_t height
+) {
+    if (!g_gpu.initialized && phx_gpu_init(0) != PHX_PAL_OK) return PHX_PAL_ERR_IO;
+    CUdeviceptr sy = (CUdeviceptr)src_y_dev, su = (CUdeviceptr)src_u_dev, sv = (CUdeviceptr)src_v_dev;
+    CUdeviceptr dy = (CUdeviceptr)dst_y_dev, duv = (CUdeviceptr)dst_uv_dev;
+    void* args[] = { &sy, &src_y_stride, &su, &src_u_stride, &sv, &src_v_stride, &dy, &duv, &dst_pitch, &width, &height };
+    const unsigned int bx = 16u, by = 16u;
+    unsigned int gw = ((unsigned int)((width + 1) / 2) + bx - 1u) / bx;
+    unsigned int gh = ((unsigned int)((height + 1) / 2) + by - 1u) / by;
+    CUresult r = g_gpu.cuLaunchKernel(
+        g_gpu.fn_yuv420_to_nv12, gw, gh, 1u, bx, by, 1u, 0u, g_gpu.stream, args, NULL
+    );
+    return (r == CUDA_SUCCESS) ? PHX_PAL_OK : PHX_PAL_ERR_IO;
+}
+
+int32_t phx_gpu_exec_nv12_plan(
+    const PhxGpuVideoPlan* plan,
+    uint64_t src_y_dev, uint64_t src_uv_dev, int32_t src_pitch,
+    uint64_t dst_y_dev, uint64_t dst_uv_dev, int32_t dst_pitch
+) {
+    if (!plan) return PHX_PAL_ERR_INVALID;
+    if (!g_gpu.initialized && phx_gpu_init(0) != PHX_PAL_OK) return PHX_PAL_ERR_IO;
+
+    CUdeviceptr sy_p = (CUdeviceptr)src_y_dev, suv_p = (CUdeviceptr)src_uv_dev;
+    CUdeviceptr dy_p = (CUdeviceptr)dst_y_dev, duv_p = (CUdeviceptr)dst_uv_dev;
+
+    int32_t src_w = plan->src_w, src_h = plan->src_h;
+    int32_t crop_x = plan->crop_x, crop_y = plan->crop_y;
+    int32_t crop_w = plan->crop_w > 0 ? plan->crop_w : src_w;
+    int32_t crop_h = plan->crop_h > 0 ? plan->crop_h : src_h;
+    int32_t dst_w = plan->dst_w, dst_h = plan->dst_h;
+    int32_t in_mat = plan->in_matrix, in_rng = plan->in_range;
+    int32_t out_mat = plan->out_matrix, out_rng = plan->out_range;
+    int32_t flt = plan->filter_kind;
+    int32_t do_aff = plan->do_affine, do_clp = plan->do_clamp, do_gam = plan->do_gamma;
+    float m00 = plan->m[0],  m01 = plan->m[1],  m02 = plan->m[2],  b0 = plan->m[3];
+    float m10 = plan->m[4],  m11 = plan->m[5],  m12 = plan->m[6],  b1 = plan->m[7];
+    float m20 = plan->m[8],  m21 = plan->m[9],  m22 = plan->m[10], b2 = plan->m[11];
+    float cmin = plan->clamp_min, cmax = plan->clamp_max, gexp = plan->gamma_exp;
+
+    const unsigned int bx = 16u, by = 16u;
+    if (!plan->do_scale) {
+        void* args[] = {
+            &sy_p, &suv_p, &src_pitch, &dy_p, &duv_p, &dst_pitch,
+            &src_w, &src_h, &crop_x, &crop_y, &dst_w, &dst_h,
+            &in_mat, &in_rng, &out_mat, &out_rng,
+            &do_aff, &m00, &m01, &m02, &b0, &m10, &m11, &m12, &b1, &m20, &m21, &m22, &b2,
+            &do_clp, &cmin, &cmax, &do_gam, &gexp
+        };
+        unsigned int gw = ((unsigned int)((dst_w + 1) / 2) + bx - 1u) / bx;
+        unsigned int gh = ((unsigned int)((dst_h + 1) / 2) + by - 1u) / by;
+        CUresult r = g_gpu.cuLaunchKernel(
+            g_gpu.fn_nv12_noscale, gw, gh, 1u, bx, by, 1u, 0u, g_gpu.stream, args, NULL
+        );
+        return (r == CUDA_SUCCESS) ? PHX_PAL_OK : PHX_PAL_ERR_IO;
+    }
+
+    uint64_t plane_bytes = (uint64_t)dst_w * (uint64_t)crop_h * sizeof(float);
+    int32_t sres = gpu_ensure_scratch(plane_bytes * 3u);
+    if (sres != PHX_PAL_OK) return sres;
+    CUdeviceptr tmp_r = g_gpu.scratch_dev;
+    CUdeviceptr tmp_g = g_gpu.scratch_dev + plane_bytes;
+    CUdeviceptr tmp_b = g_gpu.scratch_dev + plane_bytes * 2u;
+
+    void* h_args[] = {
+        &sy_p, &suv_p, &src_pitch, &tmp_r, &tmp_g, &tmp_b,
+        &src_w, &src_h, &crop_x, &crop_y, &crop_w, &crop_h,
+        &dst_w, &in_mat, &in_rng, &flt
+    };
+    unsigned int hgx = ((unsigned int)dst_w + bx - 1u) / bx;
+    unsigned int hgy = ((unsigned int)crop_h + by - 1u) / by;
+    if (g_gpu.cuLaunchKernel(g_gpu.fn_h_nv12_scale, hgx, hgy, 1u, bx, by, 1u, 0u, g_gpu.stream, h_args, NULL) != CUDA_SUCCESS) {
+        return PHX_PAL_ERR_IO;
+    }
+    void* v_args[] = {
+        &tmp_r, &tmp_g, &tmp_b, &dy_p, &duv_p, &dst_pitch,
+        &crop_h, &dst_w, &dst_h, &flt, &out_mat, &out_rng,
+        &do_aff, &m00, &m01, &m02, &b0, &m10, &m11, &m12, &b1, &m20, &m21, &m22, &b2,
+        &do_clp, &cmin, &cmax, &do_gam, &gexp
+    };
+    unsigned int gw = ((unsigned int)((dst_w + 1) / 2) + bx - 1u) / bx;
+    unsigned int gh = ((unsigned int)((dst_h + 1) / 2) + by - 1u) / by;
+    CUresult r = g_gpu.cuLaunchKernel(
+        g_gpu.fn_v_scale_nv12, gw, gh, 1u, bx, by, 1u, 0u, g_gpu.stream, v_args, NULL
     );
     return (r == CUDA_SUCCESS) ? PHX_PAL_OK : PHX_PAL_ERR_IO;
 }
