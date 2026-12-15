@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_MSC_VER)
+#include <xmmintrin.h>
+#endif
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #endif
@@ -19,7 +22,14 @@
 /* ==================== Hardware FTZ + DAZ Denormal Flush ==================== */
 
 uint32_t phx_audio_enable_ftz_daz(uint32_t* out_prev_state) {
-#if defined(__x86_64__) || defined(__i386__)
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    uint32_t mxcsr = (uint32_t)_mm_getcsr();
+    if (out_prev_state) {
+        *out_prev_state = mxcsr;
+    }
+    _mm_setcsr(mxcsr | 0x8040u); /* bit 15 = FTZ, bit 6 = DAZ */
+    return 1u;
+#elif defined(__x86_64__) || defined(__i386__)
     uint32_t mxcsr = 0u;
     __asm__ __volatile__("stmxcsr %0" : "=m"(mxcsr));
     if (out_prev_state) {
@@ -49,7 +59,9 @@ void phx_audio_restore_ftz_daz(uint32_t prev_state, uint32_t was_supported) {
     if (!was_supported) {
         return;
     }
-#if defined(__x86_64__) || defined(__i386__)
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    _mm_setcsr(prev_state);
+#elif defined(__x86_64__) || defined(__i386__)
     __asm__ __volatile__("ldmxcsr %0" : : "m"(prev_state));
 #elif defined(__aarch64__)
     uint64_t fpcr = (uint64_t)prev_state;

@@ -20,9 +20,14 @@ static const float PHX_FDTD_PULSE[18] = {
 };
 
 #if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#define VKF_CALL __stdcall
+static void vkf_dlclose(void* lib) { if (lib) FreeLibrary((HMODULE)lib); }
 #else
 #include <dlfcn.h>
+#define VKF_CALL
+static void vkf_dlclose(void* lib) { if (lib) dlclose(lib); }
 #endif
 
 /* Minimal ABI-exact Vulkan 1.1 handles & structs (zero SDK headers required) */
@@ -46,8 +51,8 @@ typedef uint64_t VkDescriptorSet;
 typedef uint64_t VkCommandPool;
 typedef uint64_t VkFence;
 
-typedef void (*PFN_vkVoidFunction)(void);
-typedef PFN_vkVoidFunction (*PFN_vkGetInstanceProcAddr)(VkInstance, const char*);
+typedef void (VKF_CALL *PFN_vkVoidFunction)(void);
+typedef PFN_vkVoidFunction (VKF_CALL *PFN_vkGetInstanceProcAddr)(VkInstance, const char*);
 
 typedef struct { uint32_t sType; const void* pNext; const char* appName; uint32_t appVer; const char* engName; uint32_t engVer; uint32_t apiVersion; } VkfAppInfo;
 typedef struct { uint32_t sType; const void* pNext; VkFlags flags; const VkfAppInfo* pApp; uint32_t nLayers; const char* const* ppLayers; uint32_t nExts; const char* const* ppExts; } VkfInstCI;
@@ -98,51 +103,51 @@ typedef struct {
 typedef struct {
     void* lib;
     PFN_vkGetInstanceProcAddr get_ipa;
-    VkResult (*CreateInstance)(const VkfInstCI*, const void*, VkInstance*);
-    void     (*DestroyInstance)(VkInstance, const void*);
-    VkResult (*EnumPhys)(VkInstance, uint32_t*, VkPhysicalDevice*);
-    void     (*GetQProps)(VkPhysicalDevice, uint32_t*, VkfQFam*);
-    void     (*GetMemProps)(VkPhysicalDevice, VkfMemProps*);
-    VkResult (*CreateDevice)(VkPhysicalDevice, const VkfDevCI*, const void*, VkDevice*);
-    void     (*DestroyDevice)(VkDevice, const void*);
-    void     (*GetDeviceQueue)(VkDevice, uint32_t, uint32_t, VkQueue*);
-    VkResult (*CreateBuffer)(VkDevice, const VkfBufCI*, const void*, VkBuffer*);
-    void     (*DestroyBuffer)(VkDevice, VkBuffer, const void*);
-    void     (*GetBufMemReq)(VkDevice, VkBuffer, VkfMemReq*);
-    VkResult (*AllocMem)(VkDevice, const VkfMemAI*, const void*, VkDeviceMemory*);
-    void     (*FreeMem)(VkDevice, VkDeviceMemory, const void*);
-    VkResult (*BindBufMem)(VkDevice, VkBuffer, VkDeviceMemory, VkDeviceSize);
-    VkResult (*MapMem)(VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkFlags, void**);
-    void     (*UnmapMem)(VkDevice, VkDeviceMemory);
-    VkResult (*CreateShader)(VkDevice, const VkfShaderCI*, const void*, VkShaderModule*);
-    void     (*DestroyShader)(VkDevice, VkShaderModule, const void*);
-    VkResult (*CreateDSL)(VkDevice, const VkfDSLCI*, const void*, VkDescriptorSetLayout*);
-    void     (*DestroyDSL)(VkDevice, VkDescriptorSetLayout, const void*);
-    VkResult (*CreatePL)(VkDevice, const VkfPLCI*, const void*, VkPipelineLayout*);
-    void     (*DestroyPL)(VkDevice, VkPipelineLayout, const void*);
-    VkResult (*CreateCompPipe)(VkDevice, uint64_t, uint32_t, const VkfCompPipeCI*, const void*, VkPipeline*);
-    void     (*DestroyPipe)(VkDevice, VkPipeline, const void*);
-    VkResult (*CreateDP)(VkDevice, const VkfDPCI*, const void*, VkDescriptorPool*);
-    void     (*DestroyDP)(VkDevice, VkDescriptorPool, const void*);
-    VkResult (*AllocDS)(VkDevice, const VkfDSAI*, VkDescriptorSet*);
-    void     (*UpdateDS)(VkDevice, uint32_t, const VkfWriteDS*, uint32_t, const void*);
-    VkResult (*CreateCP)(VkDevice, const VkfCPCI*, const void*, VkCommandPool*);
-    void     (*DestroyCP)(VkDevice, VkCommandPool, const void*);
-    VkResult (*AllocCB)(VkDevice, const VkfCBAI*, VkCommandBuffer*);
-    VkResult (*ResetCB)(VkCommandBuffer, VkFlags);
-    VkResult (*BeginCB)(VkCommandBuffer, const VkfCBBI*);
-    VkResult (*EndCB)(VkCommandBuffer);
-    void     (*CmdBindPipe)(VkCommandBuffer, uint32_t, VkPipeline);
-    void     (*CmdBindDS)(VkCommandBuffer, uint32_t, VkPipelineLayout, uint32_t, uint32_t, const VkDescriptorSet*, uint32_t, const uint32_t*);
-    void     (*CmdPushConst)(VkCommandBuffer, VkPipelineLayout, uint32_t, uint32_t, uint32_t, const void*);
-    void     (*CmdDispatch)(VkCommandBuffer, uint32_t, uint32_t, uint32_t);
-    void     (*CmdBarrier)(VkCommandBuffer, uint32_t, uint32_t, VkFlags, uint32_t, const VkfMemBarrier*, uint32_t, const void*, uint32_t, const void*);
-    VkResult (*CreateFence)(VkDevice, const VkfFenceCI*, const void*, VkFence*);
-    void     (*DestroyFence)(VkDevice, VkFence, const void*);
-    VkResult (*WaitFences)(VkDevice, uint32_t, const VkFence*, VkBool32, uint64_t);
-    VkResult (*ResetFences)(VkDevice, uint32_t, const VkFence*);
-    VkResult (*QueueSubmit)(VkQueue, uint32_t, const VkfSubmit*, VkFence);
-    VkResult (*DeviceWaitIdle)(VkDevice);
+    VkResult (VKF_CALL *CreateInstance)(const VkfInstCI*, const void*, VkInstance*);
+    void     (VKF_CALL *DestroyInstance)(VkInstance, const void*);
+    VkResult (VKF_CALL *EnumPhys)(VkInstance, uint32_t*, VkPhysicalDevice*);
+    void     (VKF_CALL *GetQProps)(VkPhysicalDevice, uint32_t*, VkfQFam*);
+    void     (VKF_CALL *GetMemProps)(VkPhysicalDevice, VkfMemProps*);
+    VkResult (VKF_CALL *CreateDevice)(VkPhysicalDevice, const VkfDevCI*, const void*, VkDevice*);
+    void     (VKF_CALL *DestroyDevice)(VkDevice, const void*);
+    void     (VKF_CALL *GetDeviceQueue)(VkDevice, uint32_t, uint32_t, VkQueue*);
+    VkResult (VKF_CALL *CreateBuffer)(VkDevice, const VkfBufCI*, const void*, VkBuffer*);
+    void     (VKF_CALL *DestroyBuffer)(VkDevice, VkBuffer, const void*);
+    void     (VKF_CALL *GetBufMemReq)(VkDevice, VkBuffer, VkfMemReq*);
+    VkResult (VKF_CALL *AllocMem)(VkDevice, const VkfMemAI*, const void*, VkDeviceMemory*);
+    void     (VKF_CALL *FreeMem)(VkDevice, VkDeviceMemory, const void*);
+    VkResult (VKF_CALL *BindBufMem)(VkDevice, VkBuffer, VkDeviceMemory, VkDeviceSize);
+    VkResult (VKF_CALL *MapMem)(VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkFlags, void**);
+    void     (VKF_CALL *UnmapMem)(VkDevice, VkDeviceMemory);
+    VkResult (VKF_CALL *CreateShader)(VkDevice, const VkfShaderCI*, const void*, VkShaderModule*);
+    void     (VKF_CALL *DestroyShader)(VkDevice, VkShaderModule, const void*);
+    VkResult (VKF_CALL *CreateDSL)(VkDevice, const VkfDSLCI*, const void*, VkDescriptorSetLayout*);
+    void     (VKF_CALL *DestroyDSL)(VkDevice, VkDescriptorSetLayout, const void*);
+    VkResult (VKF_CALL *CreatePL)(VkDevice, const VkfPLCI*, const void*, VkPipelineLayout*);
+    void     (VKF_CALL *DestroyPL)(VkDevice, VkPipelineLayout, const void*);
+    VkResult (VKF_CALL *CreateCompPipe)(VkDevice, uint64_t, uint32_t, const VkfCompPipeCI*, const void*, VkPipeline*);
+    void     (VKF_CALL *DestroyPipe)(VkDevice, VkPipeline, const void*);
+    VkResult (VKF_CALL *CreateDP)(VkDevice, const VkfDPCI*, const void*, VkDescriptorPool*);
+    void     (VKF_CALL *DestroyDP)(VkDevice, VkDescriptorPool, const void*);
+    VkResult (VKF_CALL *AllocDS)(VkDevice, const VkfDSAI*, VkDescriptorSet*);
+    void     (VKF_CALL *UpdateDS)(VkDevice, uint32_t, const VkfWriteDS*, uint32_t, const void*);
+    VkResult (VKF_CALL *CreateCP)(VkDevice, const VkfCPCI*, const void*, VkCommandPool*);
+    void     (VKF_CALL *DestroyCP)(VkDevice, VkCommandPool, const void*);
+    VkResult (VKF_CALL *AllocCB)(VkDevice, const VkfCBAI*, VkCommandBuffer*);
+    VkResult (VKF_CALL *ResetCB)(VkCommandBuffer, VkFlags);
+    VkResult (VKF_CALL *BeginCB)(VkCommandBuffer, const VkfCBBI*);
+    VkResult (VKF_CALL *EndCB)(VkCommandBuffer);
+    void     (VKF_CALL *CmdBindPipe)(VkCommandBuffer, uint32_t, VkPipeline);
+    void     (VKF_CALL *CmdBindDS)(VkCommandBuffer, uint32_t, VkPipelineLayout, uint32_t, uint32_t, const VkDescriptorSet*, uint32_t, const uint32_t*);
+    void     (VKF_CALL *CmdPushConst)(VkCommandBuffer, VkPipelineLayout, uint32_t, uint32_t, uint32_t, const void*);
+    void     (VKF_CALL *CmdDispatch)(VkCommandBuffer, uint32_t, uint32_t, uint32_t);
+    void     (VKF_CALL *CmdBarrier)(VkCommandBuffer, uint32_t, uint32_t, VkFlags, uint32_t, const VkfMemBarrier*, uint32_t, const void*, uint32_t, const void*);
+    VkResult (VKF_CALL *CreateFence)(VkDevice, const VkfFenceCI*, const void*, VkFence*);
+    void     (VKF_CALL *DestroyFence)(VkDevice, VkFence, const void*);
+    VkResult (VKF_CALL *WaitFences)(VkDevice, uint32_t, const VkFence*, VkBool32, uint64_t);
+    VkResult (VKF_CALL *ResetFences)(VkDevice, uint32_t, const VkFence*);
+    VkResult (VKF_CALL *QueueSubmit)(VkQueue, uint32_t, const VkfSubmit*, VkFence);
+    VkResult (VKF_CALL *DeviceWaitIdle)(VkDevice);
 } VkfApi;
 
 static int vkf_find_mem(const VkfMemProps* mp, uint32_t bits, uint32_t want) {
@@ -239,16 +244,18 @@ int32_t phx_vk_fdtd_bake(
     if (!v.lib) return -3;
     *(void**)(&v.get_ipa) = dlsym(v.lib, "vkGetInstanceProcAddr");
 #else
-    return -3;
+    v.lib = (void*)LoadLibraryA("vulkan-1.dll");
+    if (!v.lib) return -3;
+    *(void**)(&v.get_ipa) = (void*)GetProcAddress((HMODULE)v.lib, "vkGetInstanceProcAddr");
 #endif
-    if (!v.get_ipa) { dlclose(v.lib); return -3; }
+    if (!v.get_ipa) { vkf_dlclose(v.lib); return -3; }
     *(void**)(&v.CreateInstance) = (void*)v.get_ipa(NULL, "vkCreateInstance");
-    if (!v.CreateInstance) { dlclose(v.lib); return -3; }
+    if (!v.CreateInstance) { vkf_dlclose(v.lib); return -3; }
 
     VkfAppInfo app = { 0u, NULL, "PhoenixFDTD", 1u, "Phoenix", 1u, (1u << 22) | (1u << 12) };
     VkfInstCI ici = { 1u, NULL, 0u, &app, 0u, NULL, 0u, NULL };
     VkInstance inst = NULL;
-    if (v.CreateInstance(&ici, NULL, &inst) != 0 || !inst) { dlclose(v.lib); return -3; }
+    if (v.CreateInstance(&ici, NULL, &inst) != 0 || !inst) { vkf_dlclose(v.lib); return -3; }
 
 #define LOAD_VK(fn, sym) *(void**)(&v.fn) = (void*)v.get_ipa(inst, sym)
     LOAD_VK(DestroyInstance, "vkDestroyInstance");
@@ -298,7 +305,7 @@ int32_t phx_vk_fdtd_bake(
 #undef LOAD_VK
 
     uint32_t nphys = 0u;
-    if (v.EnumPhys(inst, &nphys, NULL) != 0 || nphys == 0u) { v.DestroyInstance(inst, NULL); dlclose(v.lib); return -3; }
+    if (v.EnumPhys(inst, &nphys, NULL) != 0 || nphys == 0u) { v.DestroyInstance(inst, NULL); vkf_dlclose(v.lib); return -3; }
     VkPhysicalDevice phys_list[8];
     if (nphys > 8u) nphys = 8u;
     v.EnumPhys(inst, &nphys, phys_list);
@@ -313,13 +320,13 @@ int32_t phx_vk_fdtd_bake(
     for (uint32_t i = 0u; i < nqf; ++i) {
         if (qfs[i].qFlags & 0x00000002u /* COMPUTE */) { qfam = i; break; }
     }
-    if (qfam == 0xFFFFFFFFu) { v.DestroyInstance(inst, NULL); dlclose(v.lib); return -3; }
+    if (qfam == 0xFFFFFFFFu) { v.DestroyInstance(inst, NULL); vkf_dlclose(v.lib); return -3; }
 
     float prio = 1.0f;
     VkfDevQCI dqci = { 2u, NULL, 0u, qfam, 1u, &prio };
     VkfDevCI dci = { 3u, NULL, 0u, 1u, &dqci, 0u, NULL, 0u, NULL, NULL };
     VkDevice dev = NULL;
-    if (v.CreateDevice(phys, &dci, NULL, &dev) != 0 || !dev) { v.DestroyInstance(inst, NULL); dlclose(v.lib); return -3; }
+    if (v.CreateDevice(phys, &dci, NULL, &dev) != 0 || !dev) { v.DestroyInstance(inst, NULL); vkf_dlclose(v.lib); return -3; }
     VkQueue queue = NULL;
     v.GetDeviceQueue(dev, qfam, 0u, &queue);
 
@@ -485,8 +492,6 @@ cleanup_bufs:
     vkf_destroy_buf(&v, dev, &b_fields);
     v.DestroyDevice(dev, NULL);
     v.DestroyInstance(inst, NULL);
-#if !defined(_WIN32)
-    dlclose(v.lib);
-#endif
+    vkf_dlclose(v.lib);
     return ret;
 }

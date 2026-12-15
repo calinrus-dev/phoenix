@@ -214,6 +214,19 @@ void phx_audio_close_alsa(PhxAudioStream* s) {
 #include <mmdeviceapi.h>
 #include <objbase.h>
 
+static const GUID PHX_CLSID_MMDeviceEnumerator = {
+    0xbcde0395u, 0xe52fu, 0x467cu, { 0x8eu, 0x3du, 0xc4u, 0x57u, 0x92u, 0x91u, 0x69u, 0x2eu }
+};
+static const GUID PHX_IID_IMMDeviceEnumerator = {
+    0xa95664d2u, 0x9614u, 0x4f35u, { 0xa7u, 0x46u, 0xdeu, 0x8du, 0xb6u, 0x36u, 0x17u, 0xe6u }
+};
+static const GUID PHX_IID_IAudioClient3 = {
+    0x7ed4ee07u, 0x8e67u, 0x4cd4u, { 0x8cu, 0x1au, 0x2bu, 0x7au, 0x59u, 0x85u, 0xafu, 0x42u }
+};
+static const GUID PHX_IID_IAudioRenderClient = {
+    0xf294acfcU, 0x3146u, 0x4483u, { 0xa7u, 0xbfu, 0xadu, 0xdcu, 0xa7u, 0xc2u, 0x60u, 0xe2u }
+};
+
 typedef HANDLE (WINAPI *PhxAvSetMmThreadCharsA)(LPCSTR, LPDWORD);
 typedef BOOL   (WINAPI *PhxAvRevertMmThreadChars)(HANDLE);
 
@@ -222,9 +235,9 @@ static DWORD WINAPI phx_wasapi_worker(LPVOID raw) {
     HANDLE mmcss = NULL;
     DWORD task_idx = 0;
     PhxAvSetMmThreadCharsA set_mm = s->wasapi_avrt
-        ? (PhxAvSetMmThreadCharsA)GetProcAddress((HMODULE)s->wasapi_avrt, "AvSetMmThreadCharacteristicsA") : NULL;
+        ? (PhxAvSetMmThreadCharsA)(void*)GetProcAddress((HMODULE)s->wasapi_avrt, "AvSetMmThreadCharacteristicsA") : NULL;
     PhxAvRevertMmThreadChars rev_mm = s->wasapi_avrt
-        ? (PhxAvRevertMmThreadChars)GetProcAddress((HMODULE)s->wasapi_avrt, "AvRevertMmThreadCharacteristics") : NULL;
+        ? (PhxAvRevertMmThreadChars)(void*)GetProcAddress((HMODULE)s->wasapi_avrt, "AvRevertMmThreadCharacteristics") : NULL;
     if (set_mm) mmcss = set_mm("Pro Audio", &task_idx);
 
     uint32_t prev_fp = 0u;
@@ -260,9 +273,9 @@ int phx_audio_open_wasapi(PhxAudioStream* s, const PhxAudioConfig* cfg) {
     s->wasapi_ole = LoadLibraryA("ole32.dll");
     s->wasapi_avrt = LoadLibraryA("avrt.dll");
     if (!s->wasapi_ole) return 0;
-    HRESULT (WINAPI *co_init)(LPVOID, DWORD) = (HRESULT (WINAPI *)(LPVOID, DWORD))GetProcAddress((HMODULE)s->wasapi_ole, "CoInitializeEx");
+    HRESULT (WINAPI *co_init)(LPVOID, DWORD) = (HRESULT (WINAPI *)(LPVOID, DWORD))(void*)GetProcAddress((HMODULE)s->wasapi_ole, "CoInitializeEx");
     HRESULT (WINAPI *co_create)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*) =
-        (HRESULT (WINAPI *)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*))GetProcAddress((HMODULE)s->wasapi_ole, "CoCreateInstance");
+        (HRESULT (WINAPI *)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*))(void*)GetProcAddress((HMODULE)s->wasapi_ole, "CoCreateInstance");
     if (!co_init || !co_create) return 0;
     (void)co_init(NULL, COINIT_MULTITHREADED);
 
@@ -270,9 +283,9 @@ int phx_audio_open_wasapi(PhxAudioStream* s, const PhxAudioConfig* cfg) {
     IMMDevice* dev = NULL;
     IAudioClient3* client = NULL;
     IAudioRenderClient* render = NULL;
-    if (FAILED(co_create(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void**)&en))) return 0;
+    if (FAILED(co_create(&PHX_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &PHX_IID_IMMDeviceEnumerator, (void**)&en))) return 0;
     if (FAILED(en->lpVtbl->GetDefaultAudioEndpoint(en, eRender, eConsole, &dev))) { en->lpVtbl->Release(en); return 0; }
-    HRESULT hr = dev->lpVtbl->Activate(dev, &IID_IAudioClient3, CLSCTX_ALL, NULL, (void**)&client);
+    HRESULT hr = dev->lpVtbl->Activate(dev, &PHX_IID_IAudioClient3, CLSCTX_ALL, NULL, (void**)&client);
     dev->lpVtbl->Release(dev);
     en->lpVtbl->Release(en);
     if (FAILED(hr) || !client) return 0;
@@ -294,7 +307,7 @@ int phx_audio_open_wasapi(PhxAudioStream* s, const PhxAudioConfig* cfg) {
     HANDLE ev = CreateEventA(NULL, FALSE, FALSE, NULL);
     client->lpVtbl->SetEventHandle(client, ev);
     client->lpVtbl->GetBufferSize(client, &s->wasapi_buf_frames);
-    if (FAILED(client->lpVtbl->GetService(client, &IID_IAudioRenderClient, (void**)&render))) {
+    if (FAILED(client->lpVtbl->GetService(client, &PHX_IID_IAudioRenderClient, (void**)&render))) {
         CloseHandle(ev); client->lpVtbl->Release(client); return 0;
     }
     s->wasapi_client = client;
