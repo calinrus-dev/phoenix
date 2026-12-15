@@ -3,9 +3,14 @@
 from .audio_dsp import (
     AudioMetrics,
     BiquadCoeffs,
+    ConstantPowerPanner,
+    DistanceOcclusionFilter,
     FusedAudioPlan,
     MAX_BIQUADS,
+    PolyphaseResampler,
+    TruePeakLimiter,
     execute_fused_audio_f32,
+    measure_true_peak_dbtp,
 )
 from .color_math import (
     AffineRgb3x4,

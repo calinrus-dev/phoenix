@@ -18,6 +18,7 @@ BUILD_TESTS = ROOT / "build" / "tests"
 PAL_LIB = ROOT / "build" / "libphoenix_pal.a"
 
 SUITES: dict[str, str] = {
+    "audio": "tests/test_audio.mojo",
     "core": "tests/test_core.mojo",
     "io": "tests/test_io.mojo",
     "dsp": "tests/test_dsp.mojo",
@@ -26,7 +27,10 @@ SUITES: dict[str, str] = {
     "cli": "tests/test_cli.py",
     "fuzz": "tests/test_fuzz.py",
     "interop": "tests/test_interop.py",
+    "external": "tests/test_external_consumer.py",
 }
+
+NO_PAL_SUITES: frozenset[str] = frozenset({"audio"})
 
 
 def run_mojo_suite(name: str, rel_path: str) -> None:
@@ -37,6 +41,7 @@ def run_mojo_suite(name: str, rel_path: str) -> None:
         subprocess.run([sys.executable, str(ROOT / "scripts" / "build.py"), "--pal-only"], cwd=ROOT, check=True)
     BUILD_TESTS.mkdir(parents=True, exist_ok=True)
     out_bin = BUILD_TESTS / f"test_{name}"
+    link_args = [] if name in NO_PAL_SUITES else mojo_linker_args()
     cmd = [
         mojo,
         "build",
@@ -47,7 +52,7 @@ def run_mojo_suite(name: str, rel_path: str) -> None:
         str(ROOT / rel_path),
         "-o",
         str(out_bin),
-        *mojo_linker_args(),
+        *link_args,
     ]
     print("+", " ".join(cmd), flush=True)
     env = os.environ.copy()
@@ -57,8 +62,9 @@ def run_mojo_suite(name: str, rel_path: str) -> None:
     subprocess.run([str(out_bin)], cwd=ROOT, check=True)
 
 
-def run_cli_suite(rel_path: str) -> None:
-    subprocess.run([sys.executable, str(ROOT / "scripts" / "build.py")], cwd=ROOT, check=True)
+def run_cli_suite(name: str, rel_path: str) -> None:
+    if name != "external":
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "build.py")], cwd=ROOT, check=True)
     subprocess.run([sys.executable, str(ROOT / rel_path)], cwd=ROOT, check=True)
 
 
@@ -68,7 +74,7 @@ def main() -> int:
     args = parser.parse_args()
     rel = SUITES[args.suite]
     if rel.endswith(".py"):
-        run_cli_suite(rel)
+        run_cli_suite(args.suite, rel)
     else:
         run_mojo_suite(args.suite, rel)
     return 0

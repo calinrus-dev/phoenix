@@ -8,9 +8,12 @@ platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
 [tasks]
 build-pal = "python3 scripts/build.py --pal-only"
 build = "python3 scripts/build.py"
+build-packages = "python3 scripts/package.py --packages-only"
+dist = "python3 scripts/package.py --dist"
 test-hygiene = "python3 scripts/check_hygiene.py"
 test-pal = "python3 scripts/build.py --test-pal"
 test-standalone = "python3 scripts/check_standalone.py"
+test-audio = "python3 scripts/run_tests.py --suite audio"
 test-core = "python3 scripts/run_tests.py --suite core"
 test-io = "python3 scripts/run_tests.py --suite io"
 test-dsp = "python3 scripts/run_tests.py --suite dsp"
@@ -19,7 +22,8 @@ test-graph = "python3 scripts/run_tests.py --suite graph"
 test-cli = "python3 scripts/run_tests.py --suite cli"
 test-fuzz = "python3 scripts/run_tests.py --suite fuzz"
 test-interop = "python3 scripts/run_tests.py --suite interop"
-test = { depends-on = ["test-hygiene", "test-pal", "test-standalone", "test-core", "test-io", "test-dsp", "test-codec", "test-graph", "test-cli", "test-fuzz", "test-interop"] }
+test-external = "python3 scripts/run_tests.py --suite external"
+test = { depends-on = ["test-hygiene", "test-pal", "test-standalone", "test-audio", "test-core", "test-io", "test-dsp", "test-codec", "test-graph", "test-cli", "test-fuzz", "test-interop", "test-external"] }
 bench = { cmd = "python3 bench/run_bench.py", depends-on = ["build"] }
 
 [dependencies]

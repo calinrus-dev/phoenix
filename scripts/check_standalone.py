@@ -15,14 +15,18 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build import mojo_linker_args  # noqa: E402
 
 STANDALONE_PACKAGES: dict[str, tuple[str, ...]] = {
+    "phx_audio": ("phx_audio",),
     "phx_core": ("phx_core",),
-    "phx_io": ("phx_core", "phx_io"),
-    "phx_dsp": ("phx_core", "phx_dsp"),
+    "phx_io": ("phx_audio", "phx_core", "phx_io"),
+    "phx_dsp": ("phx_audio", "phx_core", "phx_dsp"),
     "phx_codec": ("phx_core", "phx_codec"),
-    "phx_graph": ("phx_core", "phx_dsp", "phx_graph"),
+    "phx_graph": ("phx_audio", "phx_core", "phx_dsp", "phx_graph"),
 }
 
+NO_PAL_PACKAGES: frozenset[str] = frozenset({"phx_audio"})
+
 SMOKE_TESTS: dict[str, str] = {
+    "phx_audio": "tests/test_audio.mojo",
     "phx_core": "tests/test_core.mojo",
     "phx_io": "tests/test_io.mojo",
     "phx_dsp": "tests/test_dsp.mojo",
@@ -53,6 +57,7 @@ def main() -> int:
             for dep in allowed:
                 shutil.copytree(ROOT / "src" / dep, iso_src / dep)
             out_bin = Path(tmp) / f"test_{pkg}"
+            pkg_link_args = [] if pkg in NO_PAL_PACKAGES else link_args
             cmd = [
                 mojo,
                 "build",
@@ -63,14 +68,15 @@ def main() -> int:
                 str(test_file),
                 "-o",
                 str(out_bin),
-                *link_args,
+                *pkg_link_args,
             ]
             env = os.environ.copy()
             if Path("/usr/bin/ld").exists():
                 env["PATH"] = "/usr/bin:" + env.get("PATH", "")
             subprocess.run(cmd, cwd=ROOT, env=env, check=True)
             subprocess.run([str(out_bin)], cwd=ROOT, check=True)
-            print(f"PASS standalone | {pkg} (allowed deps: {', '.join(allowed)})", flush=True)
+            mode = "freestanding/zero-PAL" if pkg in NO_PAL_PACKAGES else "PAL-linked"
+            print(f"PASS standalone | {pkg} ({mode}; allowed deps: {', '.join(allowed)})", flush=True)
 
     return 0
 
