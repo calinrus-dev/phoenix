@@ -1,0 +1,95 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly  buffer SrcY { uint src_y[]; };
+layout(std430, binding = 1) readonly  buffer SrcU { uint src_u[]; };
+layout(std430, binding = 2) readonly  buffer SrcV { uint src_v[]; };
+layout(std430, binding = 3) writeonly buffer TmpRGB { vec4 tmp_rgb[]; };
+
+layout(std140, binding = 6) uniform PlanParams {
+    int src_w;       int src_h;       int src_y_stride; int src_uv_stride;
+    int crop_x;      int crop_y;      int crop_w;       int crop_h;
+    int dst_w;       int dst_h;       int dst_s0;       int dst_s1;
+    int in_matrix;   int in_range;    int out_matrix;   int out_range;
+    int out_pix_fmt; int filter_kind; int do_affine;    int do_clamp;
+    int do_gamma;    float clamp_min; float clamp_max;  float gamma_exp;
+    vec4 aff_r;
+    vec4 aff_g;
+    vec4 aff_b;
+} u;
+
+uint rd_u8_y(int idx) { return (src_y[idx >> 2] >> ((idx & 3) * 8)) & 0xFFu; }
+uint rd_u8_u(int idx) { return (src_u[idx >> 2] >> ((idx & 3) * 8)) & 0xFFu; }
+uint rd_u8_v(int idx) { return (src_v[idx >> 2] >> ((idx & 3) * 8)) & 0xFFu; }
+
+float lanczos3_w(float x) {
+    float ax = abs(x);
+    if (ax < 1e-6) return 1.0;
+    if (ax >= 3.0) return 0.0;
+    const float PI = 3.14159265358979323846;
+    float px = PI * ax;
+    float px3 = px * (1.0 / 3.0);
+    return (sin(px) * sin(px3)) / (px * px3);
+}
+
+void main() {
+    int dx = int(gl_GlobalInvocationID.x);
+    int ry = int(gl_GlobalInvocationID.y);
+    if (dx >= u.dst_w || ry >= u.crop_h) return;
+
+    float kr = (u.in_matrix == 1) ? 0.299 : ((u.in_matrix == 3) ? 0.2627 : 0.2126);
+    float kb = (u.in_matrix == 1) ? 0.114 : ((u.in_matrix == 3) ? 0.0593 : 0.0722);
+    float kg = 1.0 - kr - kb;
+    float cs = (u.in_range == 1) ? 1.0 : (255.0 / 224.0);
+    float y_s = (u.in_range == 1) ? 1.0 : (255.0 / 219.0);
+    float y_o = (u.in_range == 1) ? 0.0 : 16.0;
+    float rv = 2.0 * (1.0 - kr) * cs;
+    float bu = 2.0 * (1.0 - kb) * cs;
+    float gu = -2.0 * kb * (1.0 - kb) / kg * cs;
+    float gv = -2.0 * kr * (1.0 - kr) / kg * cs;
+
+    float ratio = float(u.crop_w) / float(u.dst_w);
+    float blur = max(ratio, 1.0);
+    float radius = (u.filter_kind == 0) ? 1.0 : 3.0;
+    float support = radius * blur;
+    float inv_blur = 1.0 / blur;
+    float center = (float(dx) + 0.5) * ratio - 0.5;
+    int left = max(int(floor(center - support)), 0);
+    int right = min(int(ceil(center + support)), u.crop_w - 1);
+
+    int sy = clamp(u.crop_y + ry, 0, u.src_h - 1);
+    int uv_w = u.src_w >> 1;
+    int uv_h = u.src_h >> 1;
+    int uy0 = sy >> 1;
+    int uy_n = ((sy & 1) == 0) ? max(uy0 - 1, 0) : min(uy0 + 1, uv_h - 1);
+
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for (int sx_rel = left; sx_rel <= right; ++sx_rel) {
+        float dist = (float(sx_rel) - center) * inv_blur;
+        float w = (u.filter_kind == 0) ? max(0.0, 1.0 - abs(dist)) : lanczos3_w(dist);
+        int sx = clamp(u.crop_x + sx_rel, 0, u.src_w - 1);
+        float yf = (float(rd_u8_y(sy * u.src_y_stride + sx)) - y_o) * y_s;
+        int ux0 = sx >> 1;
+        int ux1 = min(ux0 + 1, uv_w - 1);
+        float u00 = float(rd_u8_u(uy0 * u.src_uv_stride + ux0));
+        float u10 = float(rd_u8_u(uy0 * u.src_uv_stride + ux1));
+        float u01 = float(rd_u8_u(uy_n * u.src_uv_stride + ux0));
+        float u11 = float(rd_u8_u(uy_n * u.src_uv_stride + ux1));
+        float v00 = float(rd_u8_v(uy0 * u.src_uv_stride + ux0));
+        float v10 = float(rd_u8_v(uy0 * u.src_uv_stride + ux1));
+        float v01 = float(rd_u8_v(uy_n * u.src_uv_stride + ux0));
+        float v11 = float(rd_u8_v(uy_n * u.src_uv_stride + ux1));
+        float u_top = ((sx & 1) == 0) ? u00 : 0.5 * (u00 + u10);
+        float u_bot = ((sx & 1) == 0) ? u01 : 0.5 * (u01 + u11);
+        float v_top = ((sx & 1) == 0) ? v00 : 0.5 * (v00 + v10);
+        float v_bot = ((sx & 1) == 0) ? v01 : 0.5 * (v01 + v11);
+        float uf = (0.75 * u_top + 0.25 * u_bot) - 128.0;
+        float vf = (0.75 * v_top + 0.25 * v_bot) - 128.0;
+        vec3 rgb = clamp(vec3(yf + rv * vf, yf + gu * uf + gv * vf, yf + bu * uf), 0.0, 255.0) * (1.0 / 255.0);
+        acc += rgb * w;
+        wsum += w;
+    }
+    vec3 res = (abs(wsum) > 1e-8) ? (acc / wsum) : vec3(0.0);
+    tmp_rgb[ry * u.dst_w + dx] = vec4(res, 1.0);
+}

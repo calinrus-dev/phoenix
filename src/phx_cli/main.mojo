@@ -1,9 +1,9 @@
 """Phoenix CLI entrypoint (`phoenix probe | validate | remux | transcode | run | graph | devices | bench`)."""
 
 from std.sys import argv
-from phx_core import pal_exit, pal_gpu_shutdown, pal_pool_shutdown, pal_write_stderr
+from phx_core import pal_exit, pal_gpu_shutdown, pal_pool_shutdown, pal_vk_shutdown, pal_write_stderr
+from phx_cli.bench_cmd import cmd_bench
 from phx_cli.commands import (
-    cmd_bench,
     cmd_graph,
     cmd_probe,
     cmd_run_inline,
@@ -466,9 +466,11 @@ def _dispatch() raises:
 def main():
     try:
         _dispatch()
+        pal_vk_shutdown()
         pal_gpu_shutdown()
         pal_pool_shutdown()
     except e:
+        pal_vk_shutdown()
         pal_gpu_shutdown()
         pal_pool_shutdown()
         pal_write_stderr("error: " + String(e) + "\n")

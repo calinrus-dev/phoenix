@@ -17,6 +17,7 @@ PAL_DIR = ROOT / "pal"
 PAL_SOURCES = (
     PAL_DIR / "phx_pal.c",
     PAL_DIR / "phx_gpu.c",
+    PAL_DIR / "phx_vk.c",
     PAL_DIR / "phx_codecs.c",
     PAL_DIR / "phx_nvcodec.c",
 )

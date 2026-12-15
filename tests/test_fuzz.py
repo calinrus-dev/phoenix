@@ -126,6 +126,14 @@ def main() -> int:
             "<4sI4s4sIHHIIHH4sI", b"RIFF", 36, b"WAVE", b"fmt ", 16, 3, 2, 48000, 384000, 8, 32, b"data", 0
         )
 
+        # 3b) Crafted Matroska/WebM EBML & FLAC attack vectors
+        attacks["mkv_zero_vint.mkv"] = b"\x1A\x45\xDF\xA3\x00\x00\x00\x00"
+        attacks["mkv_trunc_ebml.mkv"] = b"\x1A\x45\xDF\xA3\x9F\x42\x86\x81"
+        attacks["mkv_unknown_loop.mkv"] = b"\x1A\x45\xDF\xA3\x81\x00\x18\x53\x80\x67\xFF\x1F\x43\xB6\x75\xFF\xA3\xFF"
+        attacks["mkv_huge_size.mkv"] = b"\x1A\x45\xDF\xA3\x01\x7F\xFF\xFF\xFF\xFF\xFF\xFF\x18\x53\x80\x67\x80"
+        attacks["flac_trunc.flac"] = b"fLaC\x80\x00\x00\x22\x00\x10"
+        attacks["flac_corrupt_meta.flac"] = b"fLaC\x80\x00\x00\x22" + b"\x00" * 34 + b"\xFF\xFF\x00\x00"
+
         for name, data in attacks.items():
             p = td / name
             p.write_bytes(data)

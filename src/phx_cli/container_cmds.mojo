@@ -200,15 +200,33 @@ def _remux_mkv_to_mp4(in_path: String, out_path: String) raises -> Tuple[Int, In
         else:
             continue
         var trk = Mp4EncodedTrack(handler, fourcc, ts, dm.tracks[ti].width, dm.tracks[ti].height, stsd^)
+        # Infer monotonic frame duration for B-frame-safe DTS + ctts (pts - dts) preservation.
+        var min_pts = dm.tracks[ti].samples[0].pts_ms
+        var max_pts = min_pts
+        var is_mono = True
+        for si in range(ns):
+            var p = dm.tracks[ti].samples[si].pts_ms
+            if p < min_pts: min_pts = p
+            if p > max_pts: max_pts = p
+            if si > 0 and p <= dm.tracks[ti].samples[si - 1].pts_ms:
+                is_mono = False
+        var def_step = Int64(dm.tracks[ti].default_duration_ns // 1_000_000)
+        if def_step <= 0:
+            def_step = (max_pts - min_pts) // Int64(ns - 1) if (ns > 1 and max_pts > min_pts) else 33
+        if def_step <= 0:
+            def_step = 33
         for si in range(ns):
             var s = dm.tracks[ti].samples[si]
-            var dur: Int32 = 33
-            if si + 1 < ns and dm.tracks[ti].samples[si + 1].pts_ms > s.pts_ms:
-                dur = Int32(dm.tracks[ti].samples[si + 1].pts_ms - s.pts_ms)
-            elif dm.tracks[ti].default_duration_ns > 0:
-                dur = Int32(dm.tracks[ti].default_duration_ns // 1_000_000)
+            var dts: Int64
+            var dur: Int32
+            if is_mono:
+                dts = s.pts_ms
+                dur = Int32(dm.tracks[ti].samples[si + 1].pts_ms - s.pts_ms) if (si + 1 < ns and dm.tracks[ti].samples[si + 1].pts_ms > s.pts_ms) else Int32(def_step)
+            else:
+                dts = min_pts + Int64(si) * def_step
+                dur = Int32(def_step)
             var pkt = dm.read_packet(ti, si)
-            trk.append_sample(pkt.payload.copy(), pkt.byte_len, s.pts_ms, s.pts_ms, dur, s.is_keyframe)
+            trk.append_sample(pkt.payload.copy(), pkt.byte_len, dts, s.pts_ms, dur, s.is_keyframe)
         out_tracks.append(trk^)
     keep(dm)
     var written = write_encoded_faststart_mp4(out_path, out_tracks)

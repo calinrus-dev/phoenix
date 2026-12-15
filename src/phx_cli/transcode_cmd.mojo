@@ -34,6 +34,7 @@ from phx_dsp import (
     GpuPipelineRunner,
     execute_fused_yuv420_pipeline,
     probe_gpu_device,
+    probe_vk_device,
 )
 from phx_graph import (
     CompiledVideoPipeline,
@@ -56,6 +57,7 @@ from phx_io import (
     rd_fourcc,
     write_encoded_faststart_mp4,
 )
+from phx_cli.async_transcode import run_async_h264_mp4_to_av1
 from phx_cli.audio_transcode import transcode_audio_route
 from phx_cli.hw_transcode import run_async_av1_mp4_to_mp4, run_hw_vram_transcode
 
@@ -63,9 +65,11 @@ from phx_cli.hw_transcode import run_async_av1_mp4_to_mp4, run_hw_vram_transcode
 def cmd_devices(as_json: Bool):
     var cpus = pal_cpu_count()
     var ginfo = probe_gpu_device()
+    var vinfo = probe_vk_device()
     var caps = codec_caps_summary()
     if as_json:
         var gpu_str = "true" if ginfo.available else "false"
+        var vk_str = "true" if vinfo.available else "false"
         print(
             '{"cpu_threads":'
             + String(cpus)
@@ -81,6 +85,18 @@ def cmd_devices(as_json: Bool):
             + String(ginfo.sm_count)
             + ',"vram_mib":'
             + String(ginfo.vram_mib())
+            + '},"vulkan":{"available":'
+            + vk_str
+            + ',"name":"'
+            + vinfo.name
+            + '","api":"'
+            + String(vinfo.api_major)
+            + "."
+            + String(vinfo.api_minor)
+            + "."
+            + String(vinfo.api_patch)
+            + '","vram_mib":'
+            + String(vinfo.vram_mib())
             + '},"codecs":{"dav1d":'
             + ("true" if has_dav1d() else "false")
             + ',"svt_av1":'
@@ -99,7 +115,8 @@ def cmd_devices(as_json: Bool):
         )
         return
     print("CPU:    " + String(cpus) + " logical threads (Hybrid atomic strip pool + AVX2/FMA)")
-    print("GPU:    " + ginfo.describe())
+    print("CUDA:   " + ginfo.describe())
+    print("Vulkan: " + vinfo.describe())
     print("Codecs: " + caps)
 
 
@@ -584,7 +601,7 @@ def cmd_transcode(
         if v_idx < 0:
             raise Error("Input MP4 has no video track: " + in_path)
         var cc = demux.tracks[v_idx].codec_fourcc
-        # Async decoupled multi-threaded fast path for software AV1->AV1 MP4 transcode!
+        # Async decoupled multi-threaded fast paths for software MP4->AV1 MP4 transcode!
         if (
             cc == "av01"
             and out_kind == "mp4"
@@ -594,6 +611,19 @@ def cmd_transcode(
             and demux.tracks[v_idx].height > 0
         ):
             run_async_av1_mp4_to_mp4(
+                demux, v_idx, out_path, acodec, pipe_expr,
+                preset, crf, keyint, threads, max_frames, t0,
+            )
+            return
+        if (
+            (cc == "avc1" or cc == "avc3")
+            and out_kind == "mp4"
+            and vc == "av1"
+            and (not use_gpu)
+            and demux.tracks[v_idx].width > 0
+            and demux.tracks[v_idx].height > 0
+        ):
+            run_async_h264_mp4_to_av1(
                 demux, v_idx, out_path, acodec, pipe_expr,
                 preset, crf, keyint, threads, max_frames, t0,
             )

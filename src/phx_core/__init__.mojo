@@ -159,6 +159,11 @@ from .pal import (
     pal_thread_join,
     pal_thread_spawn,
     pal_time_ns,
+    pal_vk_exec_video_plan_host,
+    pal_vk_init,
+    pal_vk_last_error,
+    pal_vk_probe,
+    pal_vk_shutdown,
     pal_write_stderr,
 )
 from .rational import (

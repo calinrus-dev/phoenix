@@ -19,6 +19,9 @@ from phx_core import (
     pal_gpu_last_error,
     pal_gpu_probe,
     pal_gpu_sync,
+    pal_vk_exec_video_plan_host,
+    pal_vk_last_error,
+    pal_vk_probe,
 )
 from .strip_engine import FusedVideoPlan
 
@@ -346,10 +349,11 @@ def execute_gpu_nv12_vram(
 
 
 struct GpuPipelineRunner(Movable):
-    """Streaming GPU executor holding persistent VRAM input/output frames (zero per-frame alloc)."""
+    """Streaming GPU executor (CUDA/NVRTC with automatic cross-vendor Vulkan Compute fallback)."""
 
-    var src_gpu: GpuVideoFrame
-    var dst_gpu: GpuVideoFrame
+    var use_vulkan: Bool
+    var src_gpu: Optional[GpuVideoFrame]
+    var dst_gpu: Optional[GpuVideoFrame]
 
     def __init__(
         out self,
@@ -360,8 +364,16 @@ struct GpuPipelineRunner(Movable):
         dst_w: Int,
         dst_h: Int,
         device_id: Int = 0,
+        prefer_vulkan: Bool = False,
     ) raises:
+        var use_vk = prefer_vulkan or (not probe_gpu_device().available)
+        if use_vk and probe_vk_device().available:
+            self.use_vulkan = True
+            self.src_gpu = None
+            self.dst_gpu = None
+            return
         gpu_init_device(device_id)
+        self.use_vulkan = False
         self.src_gpu = GpuVideoFrame(src_fmt, src_w, src_h)
         self.dst_gpu = GpuVideoFrame(dst_fmt, dst_w, dst_h)
 
@@ -372,6 +384,108 @@ struct GpuPipelineRunner(Movable):
         mut dst_host: VideoFrame,
     ) raises:
         """Uploads frame -> runs fused GPU kernel(s) -> downloads result into dst_host."""
-        self.src_gpu.upload_from_host(src_host)
-        execute_gpu_fused_vram(plan, self.src_gpu, self.dst_gpu)
-        self.dst_gpu.download_to_host(dst_host)
+        if self.use_vulkan:
+            execute_vk_video_plan_host(plan, src_host, dst_host, 1)
+            return
+        self.src_gpu.value().upload_from_host(src_host)
+        execute_gpu_fused_vram(plan, self.src_gpu.value(), self.dst_gpu.value())
+        self.dst_gpu.value().download_to_host(dst_host)
+
+
+struct VkDeviceInfo(Copyable, Movable):
+    """Cross-vendor Vulkan 1.1+ Compute device capabilities (NVIDIA, AMD, Intel, MoltenVK)."""
+
+    var available: Bool
+    var vendor_id: UInt32
+    var device_id: UInt32
+    var api_major: UInt32
+    var api_minor: UInt32
+    var api_patch: UInt32
+    var vram_bytes: UInt64
+    var name: String
+
+    def __init__(out self):
+        self.available = False
+        self.vendor_id = 0
+        self.device_id = 0
+        self.api_major = 0
+        self.api_minor = 0
+        self.api_patch = 0
+        self.vram_bytes = 0
+        self.name = ""
+
+    def vram_mib(self) -> Int:
+        return Int(self.vram_bytes // (1024 * 1024))
+
+    def describe(self) -> String:
+        if not self.available:
+            return "none (Vulkan unavailable)"
+        return (
+            self.name
+            + " | Vulkan "
+            + String(self.api_major)
+            + "."
+            + String(self.api_minor)
+            + "."
+            + String(self.api_patch)
+            + " | "
+            + String(self.vram_mib())
+            + " MiB VRAM | SPIR-V Compute"
+        )
+
+
+def probe_vk_device() -> VkDeviceInfo:
+    """Probes Vulkan Compute runtime via dlopen without failing on headless hosts."""
+    var info = VkDeviceInfo()
+    var raw = List[Int64](length=36, fill=0)  # 288 bytes = sizeof(PhxVkInfo)
+    var rc = pal_vk_probe(Int(raw.unsafe_ptr()))
+    if rc != PHX_PAL_OK:
+        keep(raw)
+        return info^
+    var p32 = Pointer[UInt32, ImmutAnyOrigin](unsafe_from_address=Int(raw.unsafe_ptr()))
+    info.available = p32[unsafe_offset=0] != 0
+    info.vendor_id = p32[unsafe_offset=1]
+    info.device_id = p32[unsafe_offset=2]
+    info.api_major = p32[unsafe_offset=3]
+    info.api_minor = p32[unsafe_offset=4]
+    info.api_patch = p32[unsafe_offset=5]
+    info.vram_bytes = UInt64(raw[3])
+    var pb = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(raw.unsafe_ptr()) + 32)
+    var name = String()
+    for i in range(256):
+        var c = pb[unsafe_offset=i]
+        if c == 0:
+            break
+        name += chr(Int(c))
+    info.name = name
+    keep(raw)
+    return info^
+
+
+def execute_vk_video_plan_host(
+    ref plan: FusedVideoPlan,
+    ref src: VideoFrame,
+    mut dst: VideoFrame,
+    vram_iters: Int = 1,
+) raises:
+    """Executes a fused video filter plan on any Vulkan 1.1+ Compute GPU."""
+    var packed = _pack_gpu_video_plan(plan, src.width, src.height)
+    var is_yuv = dst.format.pixel_format == PIX_YUV420P
+    var d1 = dst.plane_addr(1) if is_yuv else 0
+    var s1 = Int32(dst.p1.stride) if is_yuv else Int32(0)
+    var d2 = dst.plane_addr(2) if is_yuv else 0
+    var s2 = Int32(dst.p2.stride) if is_yuv else Int32(0)
+    var rc = pal_vk_exec_video_plan_host(
+        Int(packed.unsafe_ptr()),
+        src.plane_addr(0), Int32(src.p0.stride),
+        src.plane_addr(1), Int32(src.p1.stride),
+        src.plane_addr(2), Int32(src.p2.stride),
+        dst.plane_addr(0), Int32(dst.p0.stride),
+        d1, s1, d2, s2,
+        Int32(vram_iters),
+    )
+    keep(packed)
+    keep(src)
+    keep(dst)
+    if rc != PHX_PAL_OK:
+        raise Error("Vulkan Compute execution failed: " + pal_vk_last_error())

@@ -1,0 +1,141 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly  buffer TmpRGB { vec4 tmp_rgb[]; };
+layout(std430, binding = 3) writeonly buffer Dst0 { uint dst_0[]; };
+layout(std430, binding = 4) writeonly buffer Dst1 { uint dst_1[]; };
+layout(std430, binding = 5) writeonly buffer Dst2 { uint dst_2[]; };
+
+layout(std140, binding = 6) uniform PlanParams {
+    int src_w;       int src_h;       int src_y_stride; int src_uv_stride;
+    int crop_x;      int crop_y;      int crop_w;       int crop_h;
+    int dst_w;       int dst_h;       int dst_s0;       int dst_s1;
+    int in_matrix;   int in_range;    int out_matrix;   int out_range;
+    int out_pix_fmt; int filter_kind; int do_affine;    int do_clamp;
+    int do_gamma;    float clamp_min; float clamp_max;  float gamma_exp;
+    vec4 aff_r;
+    vec4 aff_g;
+    vec4 aff_b;
+} u;
+
+uint to_u8(float x) {
+    return uint(clamp(x, 0.0, 255.0) + 0.5);
+}
+
+float lanczos3_w(float x) {
+    float ax = abs(x);
+    if (ax < 1e-6) return 1.0;
+    if (ax >= 3.0) return 0.0;
+    const float PI = 3.14159265358979323846;
+    float px = PI * ax;
+    float px3 = px * (1.0 / 3.0);
+    return (sin(px) * sin(px3)) / (px * px3);
+}
+
+vec3 v_sample(int dx, int dy) {
+    float ratio = float(u.crop_h) / float(u.dst_h);
+    float blur = max(ratio, 1.0);
+    float radius = (u.filter_kind == 0) ? 1.0 : 3.0;
+    float support = radius * blur;
+    float inv_blur = 1.0 / blur;
+    float center = (float(dy) + 0.5) * ratio - 0.5;
+    int top = max(int(floor(center - support)), 0);
+    int bot = min(int(ceil(center + support)), u.crop_h - 1);
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for (int sy = top; sy <= bot; ++sy) {
+        float dist = (float(sy) - center) * inv_blur;
+        float w = (u.filter_kind == 0) ? max(0.0, 1.0 - abs(dist)) : lanczos3_w(dist);
+        acc += tmp_rgb[sy * u.dst_w + dx].rgb * w;
+        wsum += w;
+    }
+    vec3 c = (abs(wsum) > 1e-8) ? (acc / wsum) : vec3(0.0);
+    if (u.do_affine != 0) {
+        c = vec3(
+            dot(c, u.aff_r.xyz) + u.aff_r.w,
+            dot(c, u.aff_g.xyz) + u.aff_g.w,
+            dot(c, u.aff_b.xyz) + u.aff_b.w
+        );
+    }
+    if (u.do_clamp != 0) {
+        c = clamp(c, u.clamp_min, u.clamp_max);
+    }
+    if (u.do_gamma != 0) {
+        c = clamp(c, 0.0, 1.0);
+        c = vec3(
+            c.r > 0.0 ? pow(c.r, u.gamma_exp) : 0.0,
+            c.g > 0.0 ? pow(c.g, u.gamma_exp) : 0.0,
+            c.b > 0.0 ? pow(c.b, u.gamma_exp) : 0.0
+        );
+    }
+    return clamp(c, 0.0, 1.0);
+}
+
+void main() {
+    if (u.out_pix_fmt == 2) {
+        int dx = int(gl_GlobalInvocationID.x);
+        int dy = int(gl_GlobalInvocationID.y);
+        if (dx >= u.dst_w || dy >= u.dst_h) return;
+        vec3 c = v_sample(dx, dy) * 255.0;
+        dst_0[(dy * u.dst_s0 + dx * 4) >> 2] = to_u8(c.r) | (to_u8(c.g) << 8) | (to_u8(c.b) << 16) | (255u << 24);
+        return;
+    }
+
+    int gx = int(gl_GlobalInvocationID.x);
+    int gy = int(gl_GlobalInvocationID.y);
+    int x0 = gx * 8;
+    int y0 = gy * 2;
+    if (x0 >= u.dst_w || y0 >= u.dst_h) return;
+
+    float kr = (u.out_matrix == 1) ? 0.299 : ((u.out_matrix == 3) ? 0.2627 : 0.2126);
+    float kb = (u.out_matrix == 1) ? 0.114 : ((u.out_matrix == 3) ? 0.0593 : 0.0722);
+    float kg = 1.0 - kr - kb;
+    float ysc = (u.out_range == 1) ? 1.0 : (219.0 / 255.0);
+    float csc = (u.out_range == 1) ? 1.0 : (224.0 / 255.0);
+    float yo2 = (u.out_range == 1) ? 0.0 : 16.0;
+    vec3 yr = vec3(kr, kg, kb) * ysc;
+    float u_div = 2.0 * (1.0 - kb);
+    float v_div = 2.0 * (1.0 - kr);
+    vec3 ur = vec3(-kr / u_div, -kg / u_div, (1.0 - kb) / u_div) * csc;
+    vec3 vr = vec3((1.0 - kr) / v_div, -kg / v_div, -kb / v_div) * csc;
+
+    uint u_word = 0u;
+    uint v_word = 0u;
+    for (int sub = 0; sub < 2; ++sub) {
+        uint yw0 = 0u;
+        uint yw1 = 0u;
+        for (int b = 0; b < 2; ++b) {
+            int cx_base = x0 + sub * 4 + b * 2;
+            vec3 sum_c = vec3(0.0);
+            float cnt = 0.0;
+            for (int oy = 0; oy < 2; ++oy) {
+                int py = y0 + oy;
+                if (py >= u.dst_h) continue;
+                for (int ox = 0; ox < 2; ++ox) {
+                    int px = cx_base + ox;
+                    if (px >= u.dst_w) continue;
+                    vec3 rgb = v_sample(px, py) * 255.0;
+                    uint yv = to_u8(dot(yr, rgb) + yo2);
+                    uint sh = uint((b * 2 + ox) * 8);
+                    if (oy == 0) yw0 |= (yv << sh); else yw1 |= (yv << sh);
+                    sum_c += rgb;
+                    cnt += 1.0;
+                }
+            }
+            vec3 avg = sum_c / max(cnt, 1.0);
+            uint uv_sh = uint((sub * 2 + b) * 8);
+            u_word |= (to_u8(dot(ur, avg) + 128.0) << uv_sh);
+            v_word |= (to_u8(dot(vr, avg) + 128.0) << uv_sh);
+        }
+        int w_idx0 = (y0 * u.dst_s0 + x0 + sub * 4) >> 2;
+        if (x0 + sub * 4 < u.dst_w) {
+            dst_0[w_idx0] = yw0;
+            if (y0 + 1 < u.dst_h) {
+                dst_0[((y0 + 1) * u.dst_s0 + x0 + sub * 4) >> 2] = yw1;
+            }
+        }
+    }
+    int uv_widx = (gy * u.dst_s1 + gx * 4) >> 2;
+    dst_1[uv_widx] = u_word;
+    dst_2[uv_widx] = v_word;
+}

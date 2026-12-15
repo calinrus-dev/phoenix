@@ -13,6 +13,7 @@ from phx_core import (
     VideoFrame,
     pal_gpu_shutdown,
     pal_pool_shutdown,
+    pal_vk_shutdown,
 )
 from phx_dsp import (
     AffineRgb3x4,
@@ -26,8 +27,10 @@ from phx_dsp import (
     GpuPipelineRunner,
     execute_fused_audio_f32,
     execute_fused_yuv420_pipeline,
+    execute_vk_video_plan_host,
     generate_mipchain_rgba8,
     probe_gpu_device,
+    probe_vk_device,
     yuv420p_to_rgb24_fast,
     yuv_to_rgb_f64_ref,
     yuv_to_rgb_i16_simd,
@@ -269,11 +272,29 @@ def test_gpu_fused_accuracy_and_dlpack() raises -> String:
         for x in range(dw):
             var d = Int(yc[unsafe_offset=y * dst_yuv_cpu.p0.stride + x]) - Int(yg[unsafe_offset=y * dst_yuv_gpu.p0.stride + x])
             y_sum += -d if d < 0 else d
-    keep(dst_yuv_cpu)
-    keep(dst_yuv_gpu)
     var y_mae = Float64(y_sum) / Float64(dw * dh)
     assert_true(y_mae < 2.0)
-    return "GPU=" + ginfo.name + "(MAE_rgb=" + String(mae) + ",MAE_y=" + String(y_mae) + ",kDLCUDA=ok)"
+
+    # Verify cross-vendor Vulkan Compute SPIR-V pipeline parity against CPU AVX2!
+    var vk_note = String("VK=unavailable")
+    var vinfo = probe_vk_device()
+    if vinfo.available:
+        var dst_vk = VideoFrame(VideoFormat.yuv420p_bt709(), dw, dh)
+        execute_vk_video_plan_host(plan_yuv, src, dst_vk, 1)
+        var yv = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_vk.plane_addr(0))
+        var yc2 = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_yuv_cpu.plane_addr(0))
+        var vk_sum: Int = 0
+        for y in range(dh):
+            for x in range(dw):
+                var d = Int(yc2[unsafe_offset=y * dst_yuv_cpu.p0.stride + x]) - Int(yv[unsafe_offset=y * dst_vk.p0.stride + x])
+                vk_sum += -d if d < 0 else d
+        keep(dst_vk)
+        var vk_mae = Float64(vk_sum) / Float64(dw * dh)
+        assert_true(vk_mae < 2.0)
+        vk_note = "VK=" + vinfo.name + "(MAE_y=" + String(vk_mae) + ")"
+    keep(dst_yuv_cpu)
+    keep(dst_yuv_gpu)
+    return "GPU=" + ginfo.name + "(MAE_rgb=" + String(mae) + ",MAE_y=" + String(y_mae) + ",kDLCUDA=ok) " + vk_note
 
 
 def test_mipgen_linear_energy_and_normal_renorm() raises:
@@ -342,6 +363,7 @@ def main() raises:
     test_audio_bs1770_lufs_calibration()
     test_mipgen_linear_energy_and_normal_renorm()
     var gpu_note = test_gpu_fused_accuracy_and_dlpack()
+    pal_vk_shutdown()
     pal_gpu_shutdown()
     pal_pool_shutdown()
     print(

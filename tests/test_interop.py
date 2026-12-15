@@ -432,6 +432,69 @@ def main() -> int:
         verify_ffmpeg_decodes_cleanly(td / "nrm_out_mip6.png")
         checked.append("mipgen(ffmpeg-PNG->sRGB-linear Lanczos3 9-level PNG+.phxmip + normal-map)")
 
+        # 8) Matroska/WebM EBML lossless MP4 <-> MKV/WebM remux + probe + validate!
+        h264_mkv = td / "remuxed_h264.mkv"
+        run_cmd([str(BIN), "remux", str(h264_mp4), "-o", str(h264_mkv)])
+        run_cmd([str(BIN), "validate", str(h264_mkv)])
+        verify_ffmpeg_decodes_cleanly(h264_mkv)
+        h264_back_mp4 = td / "mkv_back_faststart.mp4"
+        run_cmd([str(BIN), "remux", str(h264_mkv), "-o", str(h264_back_mp4)])
+        assert mp4_top_level_boxes(h264_back_mp4).index("moov") < mp4_top_level_boxes(h264_back_mp4).index("mdat")
+        verify_ffmpeg_decodes_cleanly(h264_back_mp4)
+        checked.append("MP4<->MKV(EBML lossless remux)")
+
+        # 9) Lossless FLAC 24-bit WAV -> FLAC -> WAV roundtrip!
+        if codecs.get("flac"):
+            fl_wav = td / "fl_src.wav"
+            run_cmd([
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "sine=frequency=520:sample_rate=48000:duration=0.5",
+                "-ac", "2", "-c:a", "pcm_f32le", str(fl_wav),
+            ])
+            fl_out = td / "fl_out.flac"
+            run_cmd([str(BIN), "transcode", str(fl_wav), "-o", str(fl_out), "--acodec", "flac"])
+            run_cmd([str(BIN), "validate", str(fl_out)])
+            info_fl = verify_ffmpeg_decodes_cleanly(fl_out)
+            assert info_fl["streams"][0]["codec_name"] == "flac"
+            fl_back = td / "fl_back.wav"
+            run_cmd([str(BIN), "transcode", str(fl_out), "-o", str(fl_back)])
+            verify_ffmpeg_decodes_cleanly(fl_back)
+            checked.append("WAV->FLAC(24-bit)->WAV(libFLAC)")
+
+        # 10) Zero-copy RTX VRAM Hardware Transcode: NVDEC -> CUDA NV12 Lanczos3+Grade -> NVENC H.264 & HEVC!
+        if codecs.get("nvdec") and codecs.get("nvenc"):
+            pipe_hw = (
+                "to_rgb(matrix=bt709, range=limited) |> scale(256x144, filter=lanczos3) "
+                "|> grade(gain=1.08, gamma=1.05) |> to_yuv420(matrix=bt709, range=limited)"
+            )
+            hw_h264 = td / "hw_vram_h264.mp4"
+            rhw1 = run_cmd([
+                str(BIN), "transcode", str(h264_mp4), "-o", str(hw_h264),
+                "--vcodec", "h264_nvenc", "--acodec", "copy", "--bitrate", "1200k",
+                "-p", pipe_hw,
+            ])
+            assert "zero_copy_vram=yes" in rhw1.stdout, rhw1.stdout
+            assert mp4_top_level_boxes(hw_h264).index("moov") < mp4_top_level_boxes(hw_h264).index("mdat")
+            run_cmd([str(BIN), "validate", str(hw_h264)])
+            info_hw1 = verify_ffmpeg_decodes_cleanly(hw_h264)
+            assert info_hw1["streams"][0]["codec_name"] == "h264"
+            assert info_hw1["streams"][0]["width"] == 256
+            assert info_hw1["streams"][1]["codec_name"] == "aac"
+
+            hw_hevc = td / "hw_vram_hevc.mp4"
+            rhw2 = run_cmd([
+                str(BIN), "transcode", str(h264_mp4), "-o", str(hw_hevc),
+                "--vcodec", "hevc_nvenc", "--acodec", "copy", "--bitrate", "1200k",
+                "-p", pipe_hw,
+            ])
+            assert "zero_copy_vram=yes" in rhw2.stdout, rhw2.stdout
+            assert mp4_top_level_boxes(hw_hevc).index("moov") < mp4_top_level_boxes(hw_hevc).index("mdat")
+            run_cmd([str(BIN), "validate", str(hw_hevc)])
+            info_hw2 = verify_ffmpeg_decodes_cleanly(hw_hevc)
+            assert info_hw2["streams"][0]["codec_name"] == "hevc"
+            assert info_hw2["streams"][0]["width"] == 256
+            checked.append("RTX-VRAM(NVDEC->CUDA-Lanczos3+Grade->NVENC H.264+HEVC Faststart)")
+
     print("PASS test_interop | verified with ffmpeg -v error:", ", ".join(checked))
     return 0
 

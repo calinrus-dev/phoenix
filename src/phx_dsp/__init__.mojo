@@ -26,11 +26,14 @@ from .gpu_pipeline import (
     GpuDeviceInfo,
     GpuPipelineRunner,
     GpuVideoFrame,
+    VkDeviceInfo,
     execute_gpu_fused_vram,
     execute_gpu_nv12_vram,
+    execute_vk_video_plan_host,
     gpu_init_device,
     gpu_sync_stream,
     probe_gpu_device,
+    probe_vk_device,
 )
 from .mipgen import (
     MIP_FLAG_NORMAL_MAP,

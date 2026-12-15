@@ -734,3 +734,36 @@ def pal_stream_read_exact(fd: Int32, dst_addr: Int, nbytes: Int64) -> Int64:
 
 def pal_stream_close_read(fd: Int32):
     external_call["phx_stream_close_read", NoneType](fd)
+
+
+# ==================== Cross-Vendor Vulkan Compute Backend ====================
+
+
+def pal_vk_probe(out_info_addr: Int) -> Int32:
+    return external_call["phx_vk_probe", Int32](_optr(out_info_addr))
+
+
+def pal_vk_init() -> Int32:
+    return external_call["phx_vk_init", Int32]()
+
+
+def pal_vk_shutdown():
+    external_call["phx_vk_shutdown", NoneType]()
+
+
+def pal_vk_last_error() -> String:
+    return _cstr_to_string(external_call["phx_vk_last_error", Int]())
+
+
+def pal_vk_exec_video_plan_host(
+    plan_addr: Int,
+    src_y: Int, src_y_s: Int32, src_u: Int, src_u_s: Int32, src_v: Int, src_v_s: Int32,
+    dst_0: Int, dst_s0: Int32, dst_1: Int, dst_s1: Int32, dst_2: Int, dst_s2: Int32,
+    vram_iters: Int32 = 1,
+) -> Int32:
+    return external_call["phx_vk_exec_video_plan_host", Int32](
+        _optr(plan_addr),
+        _u8_in(src_y), src_y_s, _u8_in(src_u), src_u_s, _u8_in(src_v), src_v_s,
+        _u8_out(dst_0), dst_s0, _u8_out(dst_1), dst_s1, _u8_out(dst_2), dst_s2,
+        vram_iters,
+    )
