@@ -33,7 +33,9 @@ out hd  = rgb |> scale(1920x1080, filter=lanczos3) |> to_yuv420(matrix=bt709, ra
 out low = rgb |> scale(640x360, filter=bilinear)   |> to_yuv420(matrix=bt709, range=limited) |> write("preview.y4m")
 ```
 
-## 3. Supported Operations (v0.1)
+## 3. Supported Pipeline Operations
+
+*(In addition to declarative `-p`/`.phx` filter pipelines below, the CLI provides dedicated subcommands for streaming raw capture `phoenix record`, linear-space GPU texture mipmap generation `phoenix mipgen`, and 2D/3D CPU/Vulkan acoustic IR baking `phoenix acoustic-bake`.)*
 
 ### Video Operations
 | Operation | Parameters | Domain / Format Contract | Optimization Behavior |
