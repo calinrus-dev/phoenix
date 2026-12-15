@@ -19,6 +19,7 @@ from .color_math import (
 from .pixel_ops import (
     decode_grade_row_f32,
     h_resample_row_f32,
+    h_resample_row_f32_blocked,
     store_rgb_pair_to_yuv420p,
     store_rgb_row_packed,
     upsample_chroma_row_mpeg2,
@@ -293,6 +294,12 @@ struct _FusedCtx(Copyable, Movable, TrivialRegisterPassable):
     var h_starts: Int
     var h_counts: Int
     var h_weights: Int
+    var h_has_blocks: Bool
+    var h_num_blocks: Int
+    var h_blk_starts: Int
+    var h_blk_spans: Int
+    var h_blk_offsets: Int
+    var h_blk_weights: Int
     var v_max_taps: Int
     var v_starts: Int
     var v_counts: Int
@@ -389,6 +396,10 @@ def _fused_worker(
     var h_starts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_starts)
     var h_counts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_counts)
     var h_weights = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=c.h_weights)
+    var h_blk_starts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_blk_starts)
+    var h_blk_spans = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_blk_spans)
+    var h_blk_offsets = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_blk_offsets)
+    var h_blk_weights = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=c.h_blk_weights)
     var v_starts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.v_starts)
     var v_counts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.v_counts)
     var v_weights = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=c.v_weights)
@@ -443,15 +454,27 @@ def _fused_worker(
                     )
 
                     var slot_addr = ring_base + slot * ring_row_f32s * 4
-                    h_resample_row_f32(
-                        Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_r)),
-                        Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_g)),
-                        Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_b)),
-                        Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr),
-                        Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4),
-                        Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8),
-                        dst_w, c.h_max_taps, h_starts, h_counts, h_weights,
-                    )
+                    if c.h_has_blocks:
+                        h_resample_row_f32_blocked(
+                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_r)),
+                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_g)),
+                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_b)),
+                            Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr),
+                            Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4),
+                            Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8),
+                            dst_w, c.h_num_blocks, h_blk_starts, h_blk_spans, h_blk_offsets, h_blk_weights,
+                            c.h_max_taps, h_starts, h_counts, h_weights,
+                        )
+                    else:
+                        h_resample_row_f32(
+                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_r)),
+                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_g)),
+                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_b)),
+                            Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr),
+                            Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4),
+                            Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8),
+                            dst_w, c.h_max_taps, h_starts, h_counts, h_weights,
+                        )
                     tags[unsafe_offset=slot] = wanted_tag
 
             var dr = out_r0 if sub == 0 else out_r1
@@ -590,6 +613,12 @@ def execute_fused_yuv420_pipeline(
         Int(plan.h_plan.starts.unsafe_ptr()) if plan.do_scale else 0,
         Int(plan.h_plan.counts.unsafe_ptr()) if plan.do_scale else 0,
         Int(plan.h_plan.weights.unsafe_ptr()) if plan.do_scale else 0,
+        plan.h_plan.has_blocks if plan.do_scale else False,
+        plan.h_plan.num_blocks if plan.do_scale else 0,
+        Int(plan.h_plan.blk_starts.unsafe_ptr()) if (plan.do_scale and plan.h_plan.has_blocks) else 0,
+        Int(plan.h_plan.blk_spans.unsafe_ptr()) if (plan.do_scale and plan.h_plan.has_blocks) else 0,
+        Int(plan.h_plan.blk_offsets.unsafe_ptr()) if (plan.do_scale and plan.h_plan.has_blocks) else 0,
+        Int(plan.h_plan.blk_weights.unsafe_ptr()) if (plan.do_scale and plan.h_plan.has_blocks) else 0,
         plan.v_plan.max_taps,
         Int(plan.v_plan.starts.unsafe_ptr()) if plan.do_scale else 0,
         Int(plan.v_plan.counts.unsafe_ptr()) if plan.do_scale else 0,

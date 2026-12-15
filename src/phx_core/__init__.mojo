@@ -63,6 +63,7 @@ from .pal import (
     pal_alloc_aligned,
     pal_alloc_zeroed,
     pal_cpu_count,
+    pal_exit,
     pal_file_write_all,
     pal_free_aligned,
     pal_peak_rss_kb,
@@ -71,6 +72,7 @@ from .pal import (
     pal_pool_shutdown,
     pal_pool_thread_count,
     pal_time_ns,
+    pal_write_stderr,
 )
 from .rational import (
     ROUND_CEIL,

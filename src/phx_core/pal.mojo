@@ -52,6 +52,20 @@ def pal_peak_rss_kb() -> UInt64:
     return external_call["phx_peak_rss_kb", UInt64]()
 
 
+def pal_write_stderr(msg: String):
+    var bytes = msg.as_bytes()
+    if len(bytes) > 0:
+        external_call["phx_write_stderr", NoneType](
+            Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(bytes.unsafe_ptr())),
+            UInt64(len(bytes)),
+        )
+        keep(bytes)
+
+
+def pal_exit(code: Int32):
+    external_call["phx_exit", NoneType](code)
+
+
 @always_inline
 def pal_pool_init(max_threads: Int = 0) -> Int32:
     return external_call["phx_pool_init", Int32](UInt32(max_threads))

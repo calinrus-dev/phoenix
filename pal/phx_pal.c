@@ -84,6 +84,28 @@ uint64_t phx_peak_rss_kb(void) {
     return ru.ru_maxrss > 0 ? (uint64_t)ru.ru_maxrss : 0u;
 }
 
+void phx_write_stderr(const uint8_t* data, uint64_t len) {
+    if (data == NULL || len == 0u) {
+        return;
+    }
+    uint64_t off = 0u;
+    while (off < len) {
+        ssize_t w = write(STDERR_FILENO, data + off, (size_t)(len - off));
+        if (w > 0) {
+            off += (uint64_t)w;
+        } else if (w < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+}
+
+void phx_exit(int32_t code) {
+    phx_pool_shutdown();
+    exit((int)code);
+}
+
 /* ---------- Persistent Hybrid-Core Atomic Strip Pool ---------- */
 
 typedef struct {

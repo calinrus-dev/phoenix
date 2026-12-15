@@ -20,6 +20,8 @@ SUITES: dict[str, str] = {
     "dsp": "tests/test_dsp.mojo",
     "graph": "tests/test_graph.mojo",
     "cli": "tests/test_cli.py",
+    "fuzz": "tests/test_fuzz.py",
+    "interop": "tests/test_interop.py",
 }
 
 

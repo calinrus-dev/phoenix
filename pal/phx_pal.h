@@ -32,10 +32,12 @@ void*    phx_alloc_aligned(uint64_t byte_size, uint64_t alignment);
 void*    phx_alloc_zeroed(uint64_t byte_size, uint64_t alignment);
 void     phx_free_aligned(void* ptr);
 
-/* Monotonic clock, CPU topology, and process peak RSS (KiB). */
+/* Monotonic clock, CPU topology, process peak RSS (KiB), stderr & exit. */
 uint64_t phx_time_ns(void);
 uint32_t phx_cpu_count(void);
 uint64_t phx_peak_rss_kb(void);
+void     phx_write_stderr(const uint8_t* data, uint64_t len);
+void     phx_exit(int32_t code);
 
 /* Persistent hybrid-core dynamic atomic strip pool (N-1 workers + caller = worker 0). */
 int32_t  phx_pool_init(uint32_t max_threads);

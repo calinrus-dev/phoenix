@@ -22,10 +22,10 @@ pal/ (C11 static archive: atomic strip pool, mmap/buffered I/O, 64B alloc)
    |                           |
 +----------+              +---------+
 |  phx_io  |              | phx_dsp |  Overflow-proof Int16/F32 SIMD YUV<->RGB,
-+----------+              +---------+  L1 strip fusion engine, sliding-window
- BitReader/Writer,         ^           Bilinear/Lanczos3 resampler,
- Y4M, WAV, IVF,            |           Float64 Biquad & BS.1770-4 LUFS DSP
- MP4 Box Probe             |
++----------+              +---------+  L1 strip fusion engine, transposed AVX2
+ BitReader/Writer,         ^           Bilinear/Lanczos3 resampler, Chebyshev
+ Y4M, WAV, IVF, AV1/AV2    |           AVX2 gamma, F64 Biquad & BS.1770-4 LUFS
+ OBU, MP4/CMAF Demux/Mux   |
    ^            +-----------+
    |            | phx_graph |  Typed DAG IR, .phx & pipe parser, algebraic
    |            +-----------+  optimizer, domain checker, --explain, executor
@@ -33,7 +33,7 @@ pal/ (C11 static archive: atomic strip pool, mmap/buffered I/O, 64B alloc)
    +--------+--------+
             |
        +---------+
-       | phx_cli |  Human-first CLI: probe, run, graph, bench
+       | phx_cli |  Human-first CLI: probe, run, remux, validate, graph, bench
        +---------+
 ```
 
@@ -44,7 +44,7 @@ pal/ (C11 static archive: atomic strip pool, mmap/buffered I/O, 64B alloc)
 Standalone Mojo 1.2 (`std.mojoc`) ships without the multi-gigabyte `max` accelerator runtime. Routing OS primitives through a ~250-line strict C11 static library (`-std=c11 -Wall -Wextra -Werror`) keeps builds fast and portable:
 
 - **Hybrid-Core Dynamic Atomic Strip Pool:** Maintains a persistent pool of `N - 1` background pthreads while the calling thread acts as worker 0 (preventing oversubscription). Workers steal strip batches via `atomic_fetch_add_explicit(..., memory_order_relaxed)`. On asymmetric P+E CPUs (such as Intel Alder Lake 6P+8E), P-cores pull roughly 2x the work of E-cores without barrier straggling. Idle workers park on a condition variable instead of burning power. Single-thread mode (`threads == 1`) executes directly inline with zero synchronization.
-- **Safe Zero-Copy File I/O:** Uses `mmap(MAP_PRIVATE)` + `madvise(MADV_SEQUENTIAL)` only for non-empty regular files (`S_ISREG` and `size > 0`), automatically falling back to buffered `read()` on pipes, FIFOs, and empty files. Writes use a 4 MiB chunked `write_all()` loop resilient to `EINTR` and short writes.
+- **Safe Zero-Copy File I/O:** Uses `mmap(MAP_PRIVATE)` + `posix_madvise(..., POSIX_MADV_SEQUENTIAL)` only for non-empty regular files (`S_ISREG` and `size > 0`), automatically falling back to buffered `read()` on pipes, FIFOs, and empty files. Writes use a 4 MiB chunked `write_all()` loop resilient to `EINTR` and short writes. Structured stderr diagnostics and exit helpers route through the same PAL boundary.
 - **64-Byte Aligned Allocations:** Matches cache-line boundaries and AVX2/AVX-512 alignment requirements across CPU frames and scratch strips.
 
 ### 2. Exact Media Contracts (`phx_core`)
@@ -67,5 +67,11 @@ Standalone Mojo 1.2 (`std.mojoc`) ships without the multi-gigabyte `max` acceler
 3. **Tier 2 — Register-Resident Fast Paths & Sliding-Window Resampler:**
    - **Overflow-Proof `Int16` SIMD (`width = 16` on AVX2) & `Float32` FMA Kernels:** Uses `Q6`/`Q7` pre-scaled inputs with `Q14`/`Q13` coefficients and rounded high-multiply (`Q5` intermediate max `17,557 < 32,767`), guaranteeing zero `Int16` wrap across all `[0, 255]^3` inputs with `MAE <= 1 LSB` against `Float64` reference.
    - **MPEG-2 `Left` Bilinear Chroma Upsampling:** Matches `zscale` / `swscale` accurate chroma siting (`[3*c0 + c1 + 2] >> 2`) instead of blocky nearest-neighbor chroma.
-   - **Sliding-Window Ring-Buffer Resampler:** Separable Bilinear (2-tap) and Lanczos3 (6-tap) with exact pixel-center coordinate mapping `(dst + 0.5) * (src_len / dst_len) - 0.5`, caching only an 8-row horizontal ring buffer per strip/tile instead of allocating a full intermediate frame.
+   - **Sliding-Window Transposed-SIMD Resampler & Chebyshev Gamma:** Separable Bilinear (2-tap) and Lanczos3 (6-tap) with exact pixel-center coordinate mapping `(dst + 0.5) * (src_len / dst_len) - 0.5`, caching only an 8-row horizontal ring buffer per strip/tile. The horizontal FIR pre-transposes 8-output-pixel blocks (`h_resample_row_f32_blocked`) for zero-shuffle `vbroadcastss` + `vfmadd231ps` AVX2 execution, while `gamma` uses a register-resident degree-4 Chebyshev minimax AVX2 polynomial (`0` LUT memory loads, `< 0.03 LSB` error).
    - **Single-Pass `Float64`-State Audio DSP:** Fuses `gain`, multi-band Transposed Direct Form II biquad EQ, stereo width/remix, and ITU-R BS.1770-4 K-weighted loudness (`400 ms` blocks, `75%` overlap, `-70 LUFS` absolute / `-10 LU` relative gating) into one memory pass over L1 blocks with `Float64` filter state to eliminate low-frequency pole quantization drift.
+
+### 4. Hardened Containers & Next-Gen Bitstreams (`phx_io`)
+
+- **ISOBMFF / MP4 & Fragmented CMAF Demuxer (`mp4_demux.mojo`):** Zero-copy `mmap` parser supporting classic sample tables (`stts`, `ctts` v0/v1, `stsc`, `stsz`, `stco`/`co64`, `stss`, `elst`, verbatim `stsd` preservation) and fragmented CMAF (`mvex`/`trex`, `moof`/`traf`/`tfhd`/`tfdt`/`trun`) with direct MoQ `(group_id, object_id)` GOP mapping. Enforces box recursion depth caps (`<= 16`), sample count OOM limits (`<= 10_000_000`), and strict slice bounds checking.
+- **Single-Pass Web Faststart MP4 Muxer & Remuxer (`mp4_mux.mojo`):** Emits streaming-ready `ftyp -> moov -> mdat` layout in a single file write with automatic `co64` promotion beyond 4 GiB, track filtering (`--track`), keyframe-aligned lossless trimming (`--trim`), fragmented CMAF defragmentation, and lossless `MP4 <-> IVF` conversion.
+- **AV1 / AV2 OBU Parser (`obu.mojo`):** Bounds-checked LEB128 OBU iterator parsing `SEQUENCE_HEADER`, `FRAME`, and `FRAME_HEADER` units and synthesizing valid ISO BMFF `av1C` boxes without external codec libraries.

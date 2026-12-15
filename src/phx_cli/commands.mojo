@@ -381,6 +381,7 @@ def _run_video_branch(
                 )
             frames_done += 1
 
+    keep(reader)
     keep(out_frame)
     var dt_ms = Float64(pal_time_ns() - t0) / 1e6
     var fps = (Float64(frames_done) * 1000.0 / dt_ms) if dt_ms > 0.0 else 0.0
@@ -584,6 +585,7 @@ def cmd_bench(threads: Int, frames: Int) raises:
             src.plane_addr(0), src.p0.stride, src.plane_addr(1), src.plane_addr(2), src.p1.stride,
             rgb.plane_addr(0), rgb.p0.stride, w, h, 2, RANGE_LIMITED, threads,
         )
+    keep(rgb)
     var dt1 = Float64(pal_time_ns() - t0) / 1e6
     var fps1 = Float64(frames) * 1000.0 / dt1
     print(
@@ -614,6 +616,8 @@ def cmd_bench(threads: Int, frames: Int) raises:
             src.plane_addr(0), src.p0.stride, src.plane_addr(1), src.plane_addr(2), src.p1.stride,
             dst_yuv, vplan, threads,
         )
+    keep(src)
+    keep(dst_yuv)
     var dt2 = Float64(pal_time_ns() - t1) / 1e6
     var fps2 = Float64(frames) * 1000.0 / dt2
     print(

@@ -167,6 +167,75 @@ def decode_grade_row_f32(
 
 
 @always_inline
+def h_resample_row_f32_blocked(
+    src_r: Pointer[Float32, ImmutAnyOrigin],
+    src_g: Pointer[Float32, ImmutAnyOrigin],
+    src_b: Pointer[Float32, ImmutAnyOrigin],
+    dst_r: Pointer[Float32, MutUntrackedOrigin],
+    dst_g: Pointer[Float32, MutUntrackedOrigin],
+    dst_b: Pointer[Float32, MutUntrackedOrigin],
+    dst_w: Int,
+    num_blocks: Int,
+    blk_starts: Pointer[Int32, ImmutAnyOrigin],
+    blk_spans: Pointer[Int32, ImmutAnyOrigin],
+    blk_offsets: Pointer[Int32, ImmutAnyOrigin],
+    blk_weights: Pointer[Float32, ImmutAnyOrigin],
+    max_taps: Int,
+    starts: Pointer[Int32, ImmutAnyOrigin],
+    counts: Pointer[Int32, ImmutAnyOrigin],
+    weights: Pointer[Float32, ImmutAnyOrigin],
+):
+    """Zero-shuffle AVX2 horizontal FIR computing 8 RGB output pixels simultaneously."""
+    for b in range(num_blocks):
+        var s0 = Int(blk_starts[unsafe_offset=b])
+        var span = Int(blk_spans[unsafe_offset=b])
+        var wbase = Int(blk_offsets[unsafe_offset=b])
+        var ar = SIMD[DType.float32, 8](0.0)
+        var ag = SIMD[DType.float32, 8](0.0)
+        var ab = SIMD[DType.float32, 8](0.0)
+        var t = 0
+        while t + 2 <= span:
+            var w0 = blk_weights.unsafe_offset(wbase + t * 8).unsafe_load[width=8]()
+            var w1 = blk_weights.unsafe_offset(wbase + (t + 1) * 8).unsafe_load[width=8]()
+            ar = w0.fma(SIMD[DType.float32, 8](src_r[unsafe_offset=s0 + t]), ar)
+            ag = w0.fma(SIMD[DType.float32, 8](src_g[unsafe_offset=s0 + t]), ag)
+            ab = w0.fma(SIMD[DType.float32, 8](src_b[unsafe_offset=s0 + t]), ab)
+            ar = w1.fma(SIMD[DType.float32, 8](src_r[unsafe_offset=s0 + t + 1]), ar)
+            ag = w1.fma(SIMD[DType.float32, 8](src_g[unsafe_offset=s0 + t + 1]), ag)
+            ab = w1.fma(SIMD[DType.float32, 8](src_b[unsafe_offset=s0 + t + 1]), ab)
+            t += 2
+        if t < span:
+            var w0 = blk_weights.unsafe_offset(wbase + t * 8).unsafe_load[width=8]()
+            ar = w0.fma(SIMD[DType.float32, 8](src_r[unsafe_offset=s0 + t]), ar)
+            ag = w0.fma(SIMD[DType.float32, 8](src_g[unsafe_offset=s0 + t]), ag)
+            ab = w0.fma(SIMD[DType.float32, 8](src_b[unsafe_offset=s0 + t]), ab)
+        var dx = b * 8
+        dst_r.unsafe_offset(dx).unsafe_store(ar)
+        dst_g.unsafe_offset(dx).unsafe_store(ag)
+        dst_b.unsafe_offset(dx).unsafe_store(ab)
+
+    # Tail pixels if dst_w is not divisible by 8.
+    var tail_start = num_blocks * 8
+    _ = counts
+    for dx in range(tail_start, dst_w):
+        var s0 = Int(starts[unsafe_offset=dx])
+        var wb = dx * max_taps
+        var ar = SIMD[DType.float32, 4](0.0)
+        var ag = SIMD[DType.float32, 4](0.0)
+        var ab = SIMD[DType.float32, 4](0.0)
+        var k = 0
+        while k < max_taps:
+            var w = weights.unsafe_offset(wb + k).unsafe_load[width=4]()
+            ar = src_r.unsafe_offset(s0 + k).unsafe_load[width=4]().fma(w, ar)
+            ag = src_g.unsafe_offset(s0 + k).unsafe_load[width=4]().fma(w, ag)
+            ab = src_b.unsafe_offset(s0 + k).unsafe_load[width=4]().fma(w, ab)
+            k += 4
+        dst_r[unsafe_offset=dx] = ar.reduce_add()
+        dst_g[unsafe_offset=dx] = ag.reduce_add()
+        dst_b[unsafe_offset=dx] = ab.reduce_add()
+
+
+@always_inline
 def h_resample_row_f32(
     src_r: Pointer[Float32, ImmutAnyOrigin],
     src_g: Pointer[Float32, ImmutAnyOrigin],

@@ -233,3 +233,6 @@ struct BitWriter(Movable):
 
     def data_addr(self) -> Int:
         return Int(self.buf.unsafe_ptr())
+
+    def into_bytes(deinit self) -> List[UInt8]:
+        return self.buf^

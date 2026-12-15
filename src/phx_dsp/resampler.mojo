@@ -1,10 +1,11 @@
-"""Separable 1D Bilinear and Lanczos3 resample weight tables with pixel-center mapping."""
+"""Separable 1D Bilinear and Lanczos3 resample weight tables with pixel-center mapping and 8-wide transposed blocks."""
 
-from std.math import cos, sin
+from std.math import sin
 
 comptime FILTER_BILINEAR: Int32 = 0
 comptime FILTER_LANCZOS3: Int32 = 1
 comptime PI_F64: Float64 = 3.14159265358979323846
+comptime MAX_BLOCK_SPAN: Int = 64
 
 
 @always_inline
@@ -21,18 +22,16 @@ def _kernel_weight(filter_kind: Int32, d: Float64) -> Float64:
     var ad = -d if d < 0.0 else d
     if filter_kind == FILTER_BILINEAR:
         return (1.0 - ad) if ad < 1.0 else 0.0
-    # Lanczos3 (support radius 3.0)
     if ad >= 3.0:
         return 0.0
     return _sinc(ad) * _sinc(ad / 3.0)
 
 
 struct ResamplePlan1D(Copyable, Movable):
-    """Precomputed normalized 1D resampling table matching pixel-center coordinates.
+    """Precomputed normalized 1D resampling table with pixel-center coordinates.
 
-    Maps destination sample `dst` to `src = (dst + 0.5) * (src_len / dst_len) - 0.5`
-    (exact zimg / swscale convention) and scales filter support during downscaling
-    to suppress aliasing.
+    Builds BOTH per-pixel weights (for vertical resampling and extreme downscales)
+    and 8-pixel-wide transposed SIMD block tables (zero horizontal reduce_add shuffles!).
     """
 
     var src_len: Int
@@ -43,6 +42,15 @@ struct ResamplePlan1D(Copyable, Movable):
     var counts: List[Int32]
     var weights: List[Float32]
 
+    # Transposed 8-output-pixel SIMD block tables for horizontal resampling:
+    # Block b covers output pixels [8*b .. 8*b + 7].
+    var has_blocks: Bool
+    var num_blocks: Int
+    var blk_starts: List[Int32]
+    var blk_spans: List[Int32]
+    var blk_offsets: List[Int32]
+    var blk_weights: List[Float32]
+
     def __init__(out self):
         self.src_len = 0
         self.dst_len = 0
@@ -51,6 +59,12 @@ struct ResamplePlan1D(Copyable, Movable):
         self.starts = List[Int32]()
         self.counts = List[Int32]()
         self.weights = List[Float32]()
+        self.has_blocks = False
+        self.num_blocks = 0
+        self.blk_starts = List[Int32]()
+        self.blk_spans = List[Int32]()
+        self.blk_offsets = List[Int32]()
+        self.blk_weights = List[Float32]()
 
     def __init__(
         out self, src_len: Int, dst_len: Int, filter_kind: Int32 = FILTER_BILINEAR
@@ -68,7 +82,6 @@ struct ResamplePlan1D(Copyable, Movable):
         var raw_taps = Int(2.0 * support) + 2
         if raw_taps < 2:
             raw_taps = 2
-        # Pad max_taps to multiple of 4 (4, 8, 12, 16, ...) for tight branchless SIMD FIR.
         var max_taps = (raw_taps + 3) & ~3
         self.max_taps = max_taps
 
@@ -120,3 +133,44 @@ struct ResamplePlan1D(Copyable, Movable):
                 self.starts[d] = Int32(nearest)
                 self.counts[d] = 1
                 self.weights[base_idx] = 1.0
+
+        # Build transposed 8-wide SIMD block table when span <= MAX_BLOCK_SPAN.
+        var n_blk = dst_len >> 3
+        self.num_blocks = n_blk
+        self.blk_starts = List[Int32](length=n_blk, fill=0)
+        self.blk_spans = List[Int32](length=n_blk, fill=0)
+        self.blk_offsets = List[Int32](length=n_blk, fill=0)
+        self.blk_weights = List[Float32]()
+        self.has_blocks = n_blk > 0
+
+        var cur_off: Int = 0
+        for b in range(n_blk):
+            var d0 = b * 8
+            var s_min = Int(self.starts[d0])
+            var s_max = s_min + Int(self.counts[d0])
+            for lane in range(1, 8):
+                var sl = Int(self.starts[d0 + lane])
+                var sr = sl + Int(self.counts[d0 + lane])
+                if sl < s_min:
+                    s_min = sl
+                if sr > s_max:
+                    s_max = sr
+            var span = s_max - s_min
+            if span > MAX_BLOCK_SPAN:
+                self.has_blocks = False
+                self.blk_weights = List[Float32]()
+                break
+            self.blk_starts[b] = Int32(s_min)
+            self.blk_spans[b] = Int32(span)
+            self.blk_offsets[b] = Int32(cur_off)
+            for _ in range(span * 8):
+                self.blk_weights.append(0.0)
+            for lane in range(8):
+                var d = d0 + lane
+                var st = Int(self.starts[d])
+                var cnt = Int(self.counts[d])
+                var wb = d * max_taps
+                for k in range(cnt):
+                    var t = (st + k) - s_min
+                    self.blk_weights[cur_off + t * 8 + lane] = self.weights[wb + k]
+            cur_off += span * 8

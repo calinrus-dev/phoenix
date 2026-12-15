@@ -16,7 +16,9 @@ test-io = "python3 scripts/run_tests.py --suite io"
 test-dsp = "python3 scripts/run_tests.py --suite dsp"
 test-graph = "python3 scripts/run_tests.py --suite graph"
 test-cli = "python3 scripts/run_tests.py --suite cli"
-test = { depends-on = ["test-hygiene", "test-pal", "test-standalone", "test-core", "test-io", "test-dsp", "test-graph", "test-cli"] }
+test-fuzz = "python3 scripts/run_tests.py --suite fuzz"
+test-interop = "python3 scripts/run_tests.py --suite interop"
+test = { depends-on = ["test-hygiene", "test-pal", "test-standalone", "test-core", "test-io", "test-dsp", "test-graph", "test-cli", "test-fuzz", "test-interop"] }
 bench = { cmd = "python3 bench/run_bench.py", depends-on = ["build"] }
 
 [dependencies]

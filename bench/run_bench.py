@@ -501,6 +501,40 @@ def main() -> int:
     )
     results["benchmarks"]["bench4_mp4_probe"] = b4
 
+    # ---------- BENCH 5: Lossless MP4 Faststart Remux (phoenix remux vs ffmpeg -c copy +faststart) ----------
+    print("\n[Bench 5] Lossless MP4 Faststart Remux (H.264+AAC 10s 720p -> Faststart MP4)", flush=True)
+    mp4_remux_in = TMPFS_DIR / "remux_in_10s.mp4"
+    if not mp4_remux_in.exists():
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=10",
+                "-f", "lavfi", "-i", "sine=f=440:r=48000:d=10",
+                "-c:v", "libx264", "-preset", "ultrafast", "-bf", "2", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k",
+                str(mp4_remux_in),
+            ],
+            check=True,
+        )
+    out_b5_phx = TMPFS_DIR / "b5_phx_faststart.mp4"
+    out_b5_ff = TMPFS_DIR / "b5_ff_faststart.mp4"
+    r_b5_phx = measure_cmd([*pin_1t, str(PHX_BIN), "remux", str(mp4_remux_in), "-o", str(out_b5_phx)], iters=5)
+    r_b5_ff = measure_cmd([
+        *pin_1t, "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-threads", "1",
+        "-i", str(mp4_remux_in), "-c", "copy", "-movflags", "+faststart", str(out_b5_ff),
+    ], iters=5)
+    b5 = {
+        "phoenix": {k: r_b5_phx[k] for k in ("median_ms", "min_ms", "max_ms", "rss_kb")},
+        "ffmpeg_faststart": {k: r_b5_ff[k] for k in ("median_ms", "min_ms", "max_ms", "rss_kb")},
+        "speedup": r_b5_ff["median_ms"] / r_b5_phx["median_ms"],
+        "input_bytes": mp4_remux_in.stat().st_size,
+    }
+    print(
+        f"  phoenix remux={r_b5_phx['median_ms']:.2f}ms | ffmpeg -c copy +faststart={r_b5_ff['median_ms']:.2f}ms -> {b5['speedup']:.2f}x faster",
+        flush=True,
+    )
+    results["benchmarks"]["bench5_mp4_faststart_remux"] = b5
+
     out_json = ROOT / "bench" / "results.json"
     out_json.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print("\nSaved benchmark data to", out_json, flush=True)
