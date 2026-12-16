@@ -1,4 +1,7 @@
 /* ThreadSanitizer (TSan) stress test for Phoenix 64B Lock-Free SPSC Rings & Async Audio Streamer. */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 
 #include "../pal/phx_audio_io.h"
@@ -132,6 +135,11 @@ int main(void) {
     assert(stats.ftz_daz_active == 1u);
     phx_audio_close(st);
 
-    printf("PASS test_audio_tsan | 1M lock-free SPSC msgs (TSan clean) + null backend FTZ/DAZ\n");
+    /* 3. Cross-platform device probe (PipeWire/ALSA on Linux, CoreAudio on macOS, AAudio on Android, Null fallback) */
+    PhxAudioDeviceList dlist;
+    assert(phx_audio_probe_devices(&dlist) == PHX_AUDIO_OK);
+    assert(dlist.device_count >= 1u);
+
+    printf("PASS test_audio_tsan | 1M lock-free SPSC msgs (TSan clean) + null backend FTZ/DAZ + %u audio devices\n", dlist.device_count);
     return 0;
 }

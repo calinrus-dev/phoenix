@@ -1,6 +1,9 @@
-/* Phoenix Clean-Room Audio Backends: Linux ALSA (MMAP + SCHED_FIFO), Win32 WASAPI (IAudioClient3), Device Probe.
+/* Phoenix Clean-Room Audio Backends: Linux ALSA, Win32 WASAPI, macOS CoreAudio, Android AAudio, Device Probe.
  * MIT OR Apache-2.0 — 100% runtime dynamic loading (`dlopen` / `LoadLibraryA`), zero hard links.
  */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 
 #include "phx_audio_io.h"
@@ -22,7 +25,7 @@
 
 /* ==================== Linux ALSA Backend (MMAP + SCHED_FIFO) ==================== */
 
-#if !defined(_WIN32)
+#if defined(__linux__) && !defined(__ANDROID__)
 static int phx_load_alsa(PhxAlsaApi* api) {
     memset(api, 0, sizeof(*api));
     api->lib = dlopen("libasound.so.2", RTLD_LAZY | RTLD_LOCAL);
@@ -207,6 +210,342 @@ void phx_audio_close_alsa(PhxAudioStream* s) {
 }
 #endif
 
+/* ==================== macOS CoreAudio (AudioUnit DefaultOutput via dlopen) ==================== */
+
+#if defined(__APPLE__)
+#define PHX_CA_TYPE_OUTPUT           0x61756F75u /* 'auou' */
+#define PHX_CA_SUBTYPE_DEF_OUTPUT    0x64656620u /* 'def ' */
+#define PHX_CA_MANUFACTURER_APPLE    0x6170706Cu /* 'appl' */
+#define PHX_CA_FORMAT_LINEAR_PCM     0x6C70636Du /* 'lpcm' */
+#define PHX_CA_FMT_FLOAT_PACKED      9u          /* kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked */
+#define PHX_CA_PROP_STREAM_FORMAT    8u          /* kAudioUnitProperty_StreamFormat */
+#define PHX_CA_PROP_RENDER_CALLBACK  23u         /* kAudioUnitProperty_SetRenderCallback */
+#define PHX_CA_SCOPE_INPUT           1u          /* kAudioUnitScope_Input */
+
+typedef struct {
+    uint32_t componentType;
+    uint32_t componentSubType;
+    uint32_t componentManufacturer;
+    uint32_t componentFlags;
+    uint32_t componentFlagsMask;
+} PhxCaComponentDesc;
+
+typedef struct {
+    double   mSampleRate;
+    uint32_t mFormatID;
+    uint32_t mFormatFlags;
+    uint32_t mBytesPerPacket;
+    uint32_t mFramesPerPacket;
+    uint32_t mBytesPerFrame;
+    uint32_t mChannelsPerFrame;
+    uint32_t mBitsPerChannel;
+    uint32_t mReserved;
+} PhxCaStreamDesc;
+
+typedef struct {
+    uint32_t mNumberChannels;
+    uint32_t mDataByteSize;
+    void*    mData;
+} PhxCaAudioBuffer;
+
+typedef struct {
+    uint32_t         mNumberBuffers;
+    PhxCaAudioBuffer mBuffers[1];
+} PhxCaAudioBufferList;
+
+typedef int32_t (*PhxCaRenderProc)(
+    void*       in_ref_con,
+    uint32_t*   io_action_flags,
+    const void* in_time_stamp,
+    uint32_t    in_bus_number,
+    uint32_t    in_number_frames,
+    void*       io_data
+);
+
+typedef struct {
+    PhxCaRenderProc inputProc;
+    void*           inputProcRefCon;
+} PhxCaRenderCbStruct;
+
+_Static_assert(sizeof(PhxCaComponentDesc) == 20, "AudioComponentDescription ABI mismatch");
+_Static_assert(sizeof(PhxCaStreamDesc) == 40, "AudioStreamBasicDescription ABI mismatch");
+_Static_assert(sizeof(PhxCaAudioBuffer) == 16, "AudioBuffer ABI mismatch");
+_Static_assert(sizeof(PhxCaAudioBufferList) == 24, "AudioBufferList ABI mismatch");
+_Static_assert(offsetof(PhxCaAudioBufferList, mBuffers) == 8, "AudioBufferList.mBuffers offset mismatch");
+_Static_assert(sizeof(PhxCaRenderCbStruct) == 16, "AURenderCallbackStruct ABI mismatch");
+
+#define PHX_LOAD_CA_SYM(dst, lib, sym) do { void* _s = dlsym((lib), (sym)); memcpy(&(dst), &_s, sizeof(dst)); } while (0)
+
+static int phx_load_coreaudio(PhxCoreAudioApi* api) {
+    memset(api, 0, sizeof(*api));
+    api->lib = dlopen("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", RTLD_LAZY | RTLD_LOCAL);
+    if (!api->lib) return 0;
+    PHX_LOAD_CA_SYM(api->AudioComponentFindNext,        api->lib, "AudioComponentFindNext");
+    PHX_LOAD_CA_SYM(api->AudioComponentInstanceNew,     api->lib, "AudioComponentInstanceNew");
+    PHX_LOAD_CA_SYM(api->AudioComponentInstanceDispose, api->lib, "AudioComponentInstanceDispose");
+    PHX_LOAD_CA_SYM(api->AudioUnitSetProperty,          api->lib, "AudioUnitSetProperty");
+    PHX_LOAD_CA_SYM(api->AudioUnitInitialize,           api->lib, "AudioUnitInitialize");
+    PHX_LOAD_CA_SYM(api->AudioUnitUninitialize,         api->lib, "AudioUnitUninitialize");
+    PHX_LOAD_CA_SYM(api->AudioOutputUnitStart,          api->lib, "AudioOutputUnitStart");
+    PHX_LOAD_CA_SYM(api->AudioOutputUnitStop,           api->lib, "AudioOutputUnitStop");
+    if (!api->AudioComponentFindNext || !api->AudioComponentInstanceNew ||
+        !api->AudioComponentInstanceDispose || !api->AudioUnitSetProperty ||
+        !api->AudioUnitInitialize || !api->AudioUnitUninitialize ||
+        !api->AudioOutputUnitStart || !api->AudioOutputUnitStop) {
+        dlclose(api->lib);
+        memset(api, 0, sizeof(*api));
+        return 0;
+    }
+    return 1;
+}
+
+static int32_t phx_coreaudio_render_cb(
+    void*       in_ref_con,
+    uint32_t*   io_action_flags,
+    const void* in_time_stamp,
+    uint32_t    in_bus_number,
+    uint32_t    in_number_frames,
+    void*       io_data
+) {
+    (void)io_action_flags;
+    (void)in_time_stamp;
+    (void)in_bus_number;
+    PhxAudioStream* s = (PhxAudioStream*)in_ref_con;
+    PhxCaAudioBufferList* abl = (PhxCaAudioBufferList*)io_data;
+    if (!s || !abl || abl->mNumberBuffers == 0u || !abl->mBuffers[0].mData) return 0;
+
+    uint32_t prev_fp = 0u;
+    uint32_t ftz = phx_audio_enable_ftz_daz(&prev_fp);
+    atomic_store_explicit(&s->ftz_daz_active, ftz, memory_order_relaxed);
+
+    const uint32_t stride = s->channels * (uint32_t)sizeof(float);
+    uint32_t max_frames = stride > 0u ? (abl->mBuffers[0].mDataByteSize / stride) : 0u;
+    uint32_t frames = in_number_frames <= max_frames ? in_number_frames : max_frames;
+    float* dst = (float*)abl->mBuffers[0].mData;
+
+    uint64_t t0 = phx_time_ns();
+    if (s->cb && frames > 0u && !atomic_load_explicit(&s->stop_req, memory_order_acquire)) {
+        s->cb(NULL, dst, frames, s->user_ctx);
+    } else if (frames > 0u) {
+        memset(dst, 0, (size_t)frames * stride);
+    }
+    uint64_t dt = phx_time_ns() - t0;
+    phx_audio_restore_ftz_daz(prev_fp, ftz);
+    if (frames > 0u) phx_audio_record_cb_timing(s, dt, frames);
+    return 0;
+}
+
+int phx_audio_open_coreaudio(PhxAudioStream* s, const PhxAudioConfig* cfg) {
+    (void)cfg;
+    if (!phx_load_coreaudio(&s->ca)) return 0;
+    PhxCaComponentDesc desc = {
+        PHX_CA_TYPE_OUTPUT, PHX_CA_SUBTYPE_DEF_OUTPUT, PHX_CA_MANUFACTURER_APPLE, 0u, 0u
+    };
+    void* comp = s->ca.AudioComponentFindNext(NULL, &desc);
+    if (!comp || s->ca.AudioComponentInstanceNew(comp, &s->ca_unit) != 0 || !s->ca_unit) {
+        dlclose(s->ca.lib);
+        memset(&s->ca, 0, sizeof(s->ca));
+        return 0;
+    }
+
+    const uint32_t bpf = s->channels * (uint32_t)sizeof(float);
+    PhxCaStreamDesc asbd;
+    memset(&asbd, 0, sizeof(asbd));
+    asbd.mSampleRate       = (double)s->sample_rate;
+    asbd.mFormatID         = PHX_CA_FORMAT_LINEAR_PCM;
+    asbd.mFormatFlags      = PHX_CA_FMT_FLOAT_PACKED;
+    asbd.mBytesPerPacket   = bpf;
+    asbd.mFramesPerPacket  = 1u;
+    asbd.mBytesPerFrame    = bpf;
+    asbd.mChannelsPerFrame = s->channels;
+    asbd.mBitsPerChannel   = 32u;
+
+    PhxCaRenderCbStruct cb_s = { phx_coreaudio_render_cb, s };
+    if (s->ca.AudioUnitSetProperty(s->ca_unit, PHX_CA_PROP_STREAM_FORMAT, PHX_CA_SCOPE_INPUT, 0u, &asbd, (uint32_t)sizeof(asbd)) != 0 ||
+        s->ca.AudioUnitSetProperty(s->ca_unit, PHX_CA_PROP_RENDER_CALLBACK, PHX_CA_SCOPE_INPUT, 0u, &cb_s, (uint32_t)sizeof(cb_s)) != 0 ||
+        s->ca.AudioUnitInitialize(s->ca_unit) != 0) {
+        (void)s->ca.AudioComponentInstanceDispose(s->ca_unit);
+        s->ca_unit = NULL;
+        dlclose(s->ca.lib);
+        memset(&s->ca, 0, sizeof(s->ca));
+        return 0;
+    }
+
+    s->ca_initialized = 1;
+    s->latency_frames = s->quantum_frames;
+    s->backend_id = PHX_AUDIO_BACKEND_COREAUDIO;
+    phx_audio_str_copy(s->backend_name, sizeof(s->backend_name), "CoreAudio-AU");
+    phx_audio_str_copy(s->device_name, sizeof(s->device_name), "macOS CoreAudio DefaultOutput");
+    return 1;
+}
+
+int phx_audio_start_coreaudio(PhxAudioStream* s) {
+    if (!s->ca_unit || !s->ca.AudioOutputUnitStart) return 0;
+    return s->ca.AudioOutputUnitStart(s->ca_unit) == 0;
+}
+
+void phx_audio_stop_coreaudio(PhxAudioStream* s) {
+    if (s->ca_unit && s->ca.AudioOutputUnitStop) (void)s->ca.AudioOutputUnitStop(s->ca_unit);
+}
+
+void phx_audio_close_coreaudio(PhxAudioStream* s) {
+    if (s->ca_unit) {
+        if (s->ca_initialized && s->ca.AudioUnitUninitialize) {
+            (void)s->ca.AudioUnitUninitialize(s->ca_unit);
+            s->ca_initialized = 0;
+        }
+        if (s->ca.AudioComponentInstanceDispose) (void)s->ca.AudioComponentInstanceDispose(s->ca_unit);
+        s->ca_unit = NULL;
+    }
+    if (s->ca.lib) {
+        dlclose(s->ca.lib);
+        memset(&s->ca, 0, sizeof(s->ca));
+    }
+}
+#endif
+
+/* ==================== Android AAudio Low-Latency Backend (dlopen libaaudio.so) ==================== */
+
+#if defined(__ANDROID__)
+#define PHX_AAUDIO_DIR_OUTPUT        0
+#define PHX_AAUDIO_SHARING_EXCLUSIVE 0
+#define PHX_AAUDIO_SHARING_SHARED    1
+#define PHX_AAUDIO_FMT_PCM_FLOAT     2
+#define PHX_AAUDIO_PERF_LOW_LATENCY  12
+#define PHX_AAUDIO_CB_CONTINUE       0
+#define PHX_AAUDIO_CB_STOP           1
+
+#define PHX_LOAD_AA_SYM(dst, lib, sym) do { void* _s = dlsym((lib), (sym)); memcpy(&(dst), &_s, sizeof(dst)); } while (0)
+
+static int phx_load_aaudio(PhxAAudioApi* api) {
+    memset(api, 0, sizeof(*api));
+    api->lib = dlopen("libaaudio.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!api->lib) return 0;
+    PHX_LOAD_AA_SYM(api->AAudio_createStreamBuilder,                 api->lib, "AAudio_createStreamBuilder");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_delete,                 api->lib, "AAudioStreamBuilder_delete");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_setDirection,           api->lib, "AAudioStreamBuilder_setDirection");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_setSharingMode,         api->lib, "AAudioStreamBuilder_setSharingMode");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_setFormat,              api->lib, "AAudioStreamBuilder_setFormat");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_setChannelCount,        api->lib, "AAudioStreamBuilder_setChannelCount");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_setSampleRate,          api->lib, "AAudioStreamBuilder_setSampleRate");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_setPerformanceMode,     api->lib, "AAudioStreamBuilder_setPerformanceMode");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_setFramesPerDataCallback, api->lib, "AAudioStreamBuilder_setFramesPerDataCallback");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_setDataCallback,        api->lib, "AAudioStreamBuilder_setDataCallback");
+    PHX_LOAD_AA_SYM(api->AAudioStreamBuilder_openStream,             api->lib, "AAudioStreamBuilder_openStream");
+    PHX_LOAD_AA_SYM(api->AAudioStream_getSampleRate,                 api->lib, "AAudioStream_getSampleRate");
+    PHX_LOAD_AA_SYM(api->AAudioStream_getChannelCount,               api->lib, "AAudioStream_getChannelCount");
+    PHX_LOAD_AA_SYM(api->AAudioStream_getFramesPerBurst,             api->lib, "AAudioStream_getFramesPerBurst");
+    PHX_LOAD_AA_SYM(api->AAudioStream_requestStart,                  api->lib, "AAudioStream_requestStart");
+    PHX_LOAD_AA_SYM(api->AAudioStream_requestStop,                   api->lib, "AAudioStream_requestStop");
+    PHX_LOAD_AA_SYM(api->AAudioStream_close,                         api->lib, "AAudioStream_close");
+    if (!api->AAudio_createStreamBuilder || !api->AAudioStreamBuilder_delete ||
+        !api->AAudioStreamBuilder_setDataCallback || !api->AAudioStreamBuilder_openStream ||
+        !api->AAudioStream_requestStart || !api->AAudioStream_requestStop || !api->AAudioStream_close) {
+        dlclose(api->lib);
+        memset(api, 0, sizeof(*api));
+        return 0;
+    }
+    return 1;
+}
+
+static int32_t phx_aaudio_data_cb(void* stream, void* user_data, void* audio_data, int32_t num_frames) {
+    (void)stream;
+    PhxAudioStream* s = (PhxAudioStream*)user_data;
+    if (!s || !audio_data || num_frames <= 0) return PHX_AAUDIO_CB_CONTINUE;
+    if (atomic_load_explicit(&s->stop_req, memory_order_acquire)) {
+        memset(audio_data, 0, (size_t)num_frames * s->channels * sizeof(float));
+        return PHX_AAUDIO_CB_STOP;
+    }
+
+    uint32_t prev_fp = 0u;
+    uint32_t ftz = phx_audio_enable_ftz_daz(&prev_fp);
+    atomic_store_explicit(&s->ftz_daz_active, ftz, memory_order_relaxed);
+
+    uint64_t t0 = phx_time_ns();
+    if (s->cb) s->cb(NULL, (float*)audio_data, (uint32_t)num_frames, s->user_ctx);
+    else memset(audio_data, 0, (size_t)num_frames * s->channels * sizeof(float));
+    uint64_t dt = phx_time_ns() - t0;
+    phx_audio_restore_ftz_daz(prev_fp, ftz);
+    phx_audio_record_cb_timing(s, dt, (uint32_t)num_frames);
+    return PHX_AAUDIO_CB_CONTINUE;
+}
+
+int phx_audio_open_aaudio(PhxAudioStream* s, const PhxAudioConfig* cfg) {
+    (void)cfg;
+    if (!phx_load_aaudio(&s->aaudio)) return 0;
+    void* builder = NULL;
+    if (s->aaudio.AAudio_createStreamBuilder(&builder) != 0 || !builder) {
+        dlclose(s->aaudio.lib);
+        memset(&s->aaudio, 0, sizeof(s->aaudio));
+        return 0;
+    }
+    if (s->aaudio.AAudioStreamBuilder_setDirection)
+        s->aaudio.AAudioStreamBuilder_setDirection(builder, PHX_AAUDIO_DIR_OUTPUT);
+    if (s->aaudio.AAudioStreamBuilder_setSharingMode)
+        s->aaudio.AAudioStreamBuilder_setSharingMode(builder,
+            (s->flags & PHX_AUDIO_FLAG_EXCLUSIVE) ? PHX_AAUDIO_SHARING_EXCLUSIVE : PHX_AAUDIO_SHARING_SHARED);
+    if (s->aaudio.AAudioStreamBuilder_setFormat)
+        s->aaudio.AAudioStreamBuilder_setFormat(builder, PHX_AAUDIO_FMT_PCM_FLOAT);
+    if (s->aaudio.AAudioStreamBuilder_setChannelCount)
+        s->aaudio.AAudioStreamBuilder_setChannelCount(builder, (int32_t)s->channels);
+    if (s->aaudio.AAudioStreamBuilder_setSampleRate)
+        s->aaudio.AAudioStreamBuilder_setSampleRate(builder, (int32_t)s->sample_rate);
+    if (s->aaudio.AAudioStreamBuilder_setPerformanceMode)
+        s->aaudio.AAudioStreamBuilder_setPerformanceMode(builder, PHX_AAUDIO_PERF_LOW_LATENCY);
+    if (s->aaudio.AAudioStreamBuilder_setFramesPerDataCallback)
+        s->aaudio.AAudioStreamBuilder_setFramesPerDataCallback(builder, (int32_t)s->quantum_frames);
+    s->aaudio.AAudioStreamBuilder_setDataCallback(builder, phx_aaudio_data_cb, s);
+
+    int32_t rc = s->aaudio.AAudioStreamBuilder_openStream(builder, &s->aaudio_stream);
+    (void)s->aaudio.AAudioStreamBuilder_delete(builder);
+    if (rc != 0 || !s->aaudio_stream) {
+        s->aaudio_stream = NULL;
+        dlclose(s->aaudio.lib);
+        memset(&s->aaudio, 0, sizeof(s->aaudio));
+        return 0;
+    }
+
+    if (s->aaudio.AAudioStream_getSampleRate) {
+        int32_t actual_sr = s->aaudio.AAudioStream_getSampleRate(s->aaudio_stream);
+        if (actual_sr > 0) s->sample_rate = (uint32_t)actual_sr;
+    }
+    if (s->aaudio.AAudioStream_getChannelCount) {
+        int32_t actual_ch = s->aaudio.AAudioStream_getChannelCount(s->aaudio_stream);
+        if (actual_ch > 0 && actual_ch <= 8) s->channels = (uint32_t)actual_ch;
+    }
+    if (s->aaudio.AAudioStream_getFramesPerBurst) {
+        int32_t burst = s->aaudio.AAudioStream_getFramesPerBurst(s->aaudio_stream);
+        if (burst > 0) s->latency_frames = (uint32_t)burst * 2u;
+    }
+    s->backend_id = PHX_AUDIO_BACKEND_AAUDIO;
+    phx_audio_str_copy(s->backend_name, sizeof(s->backend_name), "AAudio-RT");
+    phx_audio_str_copy(s->device_name, sizeof(s->device_name), "Android AAudio Low-Latency Output");
+    return 1;
+}
+
+int phx_audio_start_aaudio(PhxAudioStream* s) {
+    if (!s->aaudio_stream || !s->aaudio.AAudioStream_requestStart) return 0;
+    return s->aaudio.AAudioStream_requestStart(s->aaudio_stream) == 0;
+}
+
+void phx_audio_stop_aaudio(PhxAudioStream* s) {
+    if (s->aaudio_stream && s->aaudio.AAudioStream_requestStop) {
+        (void)s->aaudio.AAudioStream_requestStop(s->aaudio_stream);
+    }
+}
+
+void phx_audio_close_aaudio(PhxAudioStream* s) {
+    if (s->aaudio_stream && s->aaudio.AAudioStream_close) {
+        (void)s->aaudio.AAudioStream_close(s->aaudio_stream);
+        s->aaudio_stream = NULL;
+    }
+    if (s->aaudio.lib) {
+        dlclose(s->aaudio.lib);
+        memset(&s->aaudio, 0, sizeof(s->aaudio));
+    }
+}
+#endif
+
 /* ==================== Windows WASAPI Low-Latency Backend (`#ifdef _WIN32`) ==================== */
 
 #if defined(_WIN32)
@@ -374,6 +713,41 @@ int32_t phx_audio_probe_devices(PhxAudioDeviceList* out_list) {
         phx_audio_str_copy(d->id, sizeof(d->id), "wasapi:default");
         phx_audio_str_copy(d->name, sizeof(d->name), "WASAPI Low-Latency Default (IAudioClient3)");
         FreeLibrary(ole);
+    }
+#elif defined(__APPLE__)
+    PhxCoreAudioApi ca;
+    if (phx_load_coreaudio(&ca)) {
+        PhxCaComponentDesc desc = {
+            PHX_CA_TYPE_OUTPUT, PHX_CA_SUBTYPE_DEF_OUTPUT, PHX_CA_MANUFACTURER_APPLE, 0u, 0u
+        };
+        if (ca.AudioComponentFindNext(NULL, &desc) != NULL && out_list->device_count < PHX_AUDIO_MAX_DEVICES) {
+            PhxAudioDeviceInfo* d = &out_list->devices[out_list->device_count++];
+            d->backend_id = PHX_AUDIO_BACKEND_COREAUDIO;
+            d->is_default = 1u;
+            d->supports_playback = 1u;
+            d->supports_capture = 0u;
+            d->default_sample_rate = 48000u;
+            d->max_channels = 8u;
+            phx_audio_str_copy(d->id, sizeof(d->id), "coreaudio:default");
+            phx_audio_str_copy(d->name, sizeof(d->name), "macOS CoreAudio DefaultOutput (AudioUnit dlopen)");
+        }
+        dlclose(ca.lib);
+    }
+#elif defined(__ANDROID__)
+    PhxAAudioApi aa;
+    if (phx_load_aaudio(&aa)) {
+        if (out_list->device_count < PHX_AUDIO_MAX_DEVICES) {
+            PhxAudioDeviceInfo* d = &out_list->devices[out_list->device_count++];
+            d->backend_id = PHX_AUDIO_BACKEND_AAUDIO;
+            d->is_default = 1u;
+            d->supports_playback = 1u;
+            d->supports_capture = 0u;
+            d->default_sample_rate = 48000u;
+            d->max_channels = 8u;
+            phx_audio_str_copy(d->id, sizeof(d->id), "aaudio:default");
+            phx_audio_str_copy(d->name, sizeof(d->name), "Android AAudio Low-Latency Output (dlopen)");
+        }
+        dlclose(aa.lib);
     }
 #else
     PhxPwApi pw;

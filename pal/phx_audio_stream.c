@@ -4,6 +4,9 @@
  * Float32 interleaved frames directly into a caller-owned 64B-aligned `PhxAudioSpscView` ring.
  * Zero mutexes, zero syscalls, and zero allocations ever touch the RT audio thread.
  */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 
 #include "phx_audio_io.h"

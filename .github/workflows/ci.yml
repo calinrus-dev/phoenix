@@ -51,3 +51,19 @@ jobs:
         run: |
           ./build/phoenix --help
           ./build/phoenix devices
+
+  macos-audio-fdtd-pal:
+    name: macOS Apple Silicon CoreAudio + MoltenVK FDTD PAL (ASan/UBSan)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Compile macOS CoreAudio + MoltenVK FDTD PAL & run ASan/UBSan test
+        run: |
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ipal -Ideps/stolas/pal \
+            deps/stolas/pal/stolas_os.c deps/stolas/pal/stolas_jobs.c \
+            pal/phx_audio_io.c pal/phx_audio_backends.c pal/phx_audio_stream.c pal/phx_vk_fdtd.c \
+            tests/test_audio_tsan.c -o /tmp/test_phx_macos_audio
+          /tmp/test_phx_macos_audio

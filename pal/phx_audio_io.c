@@ -1,6 +1,9 @@
 /* Phoenix Clean-Room Real-Time Audio PAL Core: FTZ/DAZ, Lock-Free SPSC Ring, PipeWire & Lifecycle.
  * MIT OR Apache-2.0 — zero hard links, runtime `dlopen` only.
  */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 
 #include "phx_audio_io.h"
@@ -208,7 +211,7 @@ uint32_t phx_audio_spsc_pop(PhxAudioSpscView* ring, void* out_items, uint32_t ma
 
 /* ==================== Linux PipeWire 0.3 dlopen Backend ==================== */
 
-#if !defined(_WIN32)
+#if defined(__linux__) && !defined(__ANDROID__)
 
 #define PHX_SPA_TYPE_ID             3u
 #define PHX_SPA_TYPE_INT            4u
@@ -485,6 +488,14 @@ int32_t phx_audio_open(
     if (!opened && (pref == PHX_AUDIO_BACKEND_AUTO || pref == PHX_AUDIO_BACKEND_WASAPI)) {
         opened = phx_audio_open_wasapi(s, cfg);
     }
+#elif defined(__APPLE__)
+    if (!opened && (pref == PHX_AUDIO_BACKEND_AUTO || pref == PHX_AUDIO_BACKEND_COREAUDIO)) {
+        opened = phx_audio_open_coreaudio(s, cfg);
+    }
+#elif defined(__ANDROID__)
+    if (!opened && (pref == PHX_AUDIO_BACKEND_AUTO || pref == PHX_AUDIO_BACKEND_AAUDIO)) {
+        opened = phx_audio_open_aaudio(s, cfg);
+    }
 #else
     if (!opened && (pref == PHX_AUDIO_BACKEND_AUTO || pref == PHX_AUDIO_BACKEND_PIPEWIRE)) {
         opened = phx_open_pipewire(s, cfg);
@@ -519,6 +530,14 @@ int32_t phx_audio_start(PhxAudioStream* s) {
     if (s->backend_id == PHX_AUDIO_BACKEND_WASAPI) {
         if (!phx_audio_start_wasapi(s)) return PHX_AUDIO_ERR_INIT;
     }
+#elif defined(__APPLE__)
+    if (s->backend_id == PHX_AUDIO_BACKEND_COREAUDIO) {
+        if (!phx_audio_start_coreaudio(s)) return PHX_AUDIO_ERR_INIT;
+    }
+#elif defined(__ANDROID__)
+    if (s->backend_id == PHX_AUDIO_BACKEND_AAUDIO) {
+        if (!phx_audio_start_aaudio(s)) return PHX_AUDIO_ERR_INIT;
+    }
 #else
     if (s->backend_id == PHX_AUDIO_BACKEND_PIPEWIRE) {
         if (s->pw.pw_thread_loop_start(s->pw_loop) < 0) return PHX_AUDIO_ERR_INIT;
@@ -537,6 +556,10 @@ int32_t phx_audio_stop(PhxAudioStream* s) {
 
 #if defined(_WIN32)
     if (s->backend_id == PHX_AUDIO_BACKEND_WASAPI) phx_audio_stop_wasapi(s);
+#elif defined(__APPLE__)
+    if (s->backend_id == PHX_AUDIO_BACKEND_COREAUDIO) phx_audio_stop_coreaudio(s);
+#elif defined(__ANDROID__)
+    if (s->backend_id == PHX_AUDIO_BACKEND_AAUDIO) phx_audio_stop_aaudio(s);
 #else
     if (s->backend_id == PHX_AUDIO_BACKEND_PIPEWIRE && s->pw_loop) {
         s->pw.pw_thread_loop_stop(s->pw_loop);
@@ -553,6 +576,10 @@ void phx_audio_close(PhxAudioStream* s) {
     (void)phx_audio_stop(s);
 #if defined(_WIN32)
     if (s->backend_id == PHX_AUDIO_BACKEND_WASAPI) phx_audio_close_wasapi(s);
+#elif defined(__APPLE__)
+    if (s->backend_id == PHX_AUDIO_BACKEND_COREAUDIO) phx_audio_close_coreaudio(s);
+#elif defined(__ANDROID__)
+    if (s->backend_id == PHX_AUDIO_BACKEND_AAUDIO) phx_audio_close_aaudio(s);
 #else
     if (s->backend_id == PHX_AUDIO_BACKEND_PIPEWIRE) {
         if (s->pw_loop) {

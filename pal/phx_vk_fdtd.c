@@ -1,6 +1,9 @@
 /* Phoenix Clean-Room Vulkan 1.1+ Compute SPIR-V 2D/3D Acoustic FDTD IR Baker (MIT OR Apache-2.0).
  * Zero <vulkan/vulkan.h> dependency, 100% runtime dlopen("libvulkan.so.1"), strict C11 -Wall -Wextra -Werror.
  */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 
 #include "phx_vk_fdtd.h"
@@ -83,6 +86,7 @@ typedef struct { uint32_t sType; const void* pNext; VkFlags flags; const void* p
 typedef struct { uint32_t sType; const void* pNext; uint32_t srcAccess; uint32_t dstAccess; } VkfMemBarrier;
 typedef struct { uint32_t sType; const void* pNext; uint32_t nWait; const void* pWait; const uint32_t* pStage; uint32_t nCB; const VkCommandBuffer* pCB; uint32_t nSig; const void* pSig; } VkfSubmit;
 typedef struct { uint32_t sType; const void* pNext; VkFlags flags; } VkfFenceCI;
+typedef struct { char extensionName[256]; uint32_t specVersion; } VkfExtProps;
 
 typedef struct {
     uint32_t nx, ny, nz, step_idx;
@@ -106,6 +110,7 @@ typedef struct {
     VkResult (VKF_CALL *CreateInstance)(const VkfInstCI*, const void*, VkInstance*);
     void     (VKF_CALL *DestroyInstance)(VkInstance, const void*);
     VkResult (VKF_CALL *EnumPhys)(VkInstance, uint32_t*, VkPhysicalDevice*);
+    VkResult (VKF_CALL *EnumDevExts)(VkPhysicalDevice, const char*, uint32_t*, VkfExtProps*);
     void     (VKF_CALL *GetQProps)(VkPhysicalDevice, uint32_t*, VkfQFam*);
     void     (VKF_CALL *GetMemProps)(VkPhysicalDevice, VkfMemProps*);
     VkResult (VKF_CALL *CreateDevice)(VkPhysicalDevice, const VkfDevCI*, const void*, VkDevice*);
@@ -238,7 +243,23 @@ int32_t phx_vk_fdtd_bake(
 
     VkfApi v;
     memset(&v, 0, sizeof(v));
-#if !defined(_WIN32)
+#if defined(__APPLE__)
+    static const char* const mac_vk_paths[] = {
+        "libvulkan.1.dylib",
+        "libvulkan.dylib",
+        "libMoltenVK.dylib",
+        "/opt/homebrew/lib/libvulkan.1.dylib",
+        "/usr/local/lib/libvulkan.1.dylib",
+    };
+    for (size_t i = 0u; i < sizeof(mac_vk_paths) / sizeof(mac_vk_paths[0]) && !v.lib; ++i) {
+        v.lib = dlopen(mac_vk_paths[i], RTLD_LAZY | RTLD_LOCAL);
+    }
+    if (!v.lib) return -3;
+    {
+        void* sym = dlsym(v.lib, "vkGetInstanceProcAddr");
+        memcpy(&v.get_ipa, &sym, sizeof(v.get_ipa));
+    }
+#elif !defined(_WIN32)
     v.lib = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL);
     if (!v.lib) v.lib = dlopen("libvulkan.so", RTLD_LAZY | RTLD_LOCAL);
     if (!v.lib) return -3;
@@ -262,13 +283,23 @@ int32_t phx_vk_fdtd_bake(
     if (!v.CreateInstance) { vkf_dlclose(v.lib); return -3; }
 
     VkfAppInfo app = { 0u, NULL, "PhoenixFDTD", 1u, "Phoenix", 1u, (1u << 22) | (1u << 12) };
-    VkfInstCI ici = { 1u, NULL, 0u, &app, 0u, NULL, 0u, NULL };
     VkInstance inst = NULL;
+#if defined(__APPLE__)
+    const char* port_inst_exts[1] = { "VK_KHR_portability_enumeration" };
+    VkfInstCI ici_port = { 1u, NULL, 0x00000001u /* ENUMERATE_PORTABILITY */, &app, 0u, NULL, 1u, port_inst_exts };
+    if (v.CreateInstance(&ici_port, NULL, &inst) != 0 || !inst) {
+        VkfInstCI ici = { 1u, NULL, 0u, &app, 0u, NULL, 0u, NULL };
+        if (v.CreateInstance(&ici, NULL, &inst) != 0 || !inst) { vkf_dlclose(v.lib); return -3; }
+    }
+#else
+    VkfInstCI ici = { 1u, NULL, 0u, &app, 0u, NULL, 0u, NULL };
     if (v.CreateInstance(&ici, NULL, &inst) != 0 || !inst) { vkf_dlclose(v.lib); return -3; }
+#endif
 
 #define LOAD_VK(fn, sym) do { PFN_vkVoidFunction _p = v.get_ipa(inst, sym); memcpy(&v.fn, &_p, sizeof(v.fn)); } while (0)
     LOAD_VK(DestroyInstance, "vkDestroyInstance");
     LOAD_VK(EnumPhys, "vkEnumeratePhysicalDevices");
+    LOAD_VK(EnumDevExts, "vkEnumerateDeviceExtensionProperties");
     LOAD_VK(GetQProps, "vkGetPhysicalDeviceQueueFamilyProperties");
     LOAD_VK(GetMemProps, "vkGetPhysicalDeviceMemoryProperties");
     LOAD_VK(CreateDevice, "vkCreateDevice");
@@ -331,9 +362,29 @@ int32_t phx_vk_fdtd_bake(
     }
     if (qfam == 0xFFFFFFFFu) { v.DestroyInstance(inst, NULL); vkf_dlclose(v.lib); return -3; }
 
+    const char* dev_exts[1] = { "VK_KHR_portability_subset" };
+    uint32_t dev_ext_count = 0u;
+    if (v.EnumDevExts) {
+        uint32_t n_ext = 0u;
+        if (v.EnumDevExts(phys, NULL, &n_ext, NULL) == 0 && n_ext > 0u) {
+            VkfExtProps* exts = (VkfExtProps*)calloc(n_ext, sizeof(VkfExtProps));
+            if (exts) {
+                if (v.EnumDevExts(phys, NULL, &n_ext, exts) == 0) {
+                    for (uint32_t i = 0u; i < n_ext; ++i) {
+                        if (strcmp(exts[i].extensionName, "VK_KHR_portability_subset") == 0) {
+                            dev_ext_count = 1u;
+                            break;
+                        }
+                    }
+                }
+                free(exts);
+            }
+        }
+    }
+
     float prio = 1.0f;
     VkfDevQCI dqci = { 2u, NULL, 0u, qfam, 1u, &prio };
-    VkfDevCI dci = { 3u, NULL, 0u, 1u, &dqci, 0u, NULL, 0u, NULL, NULL };
+    VkfDevCI dci = { 3u, NULL, 0u, 1u, &dqci, 0u, NULL, dev_ext_count, dev_ext_count ? dev_exts : NULL, NULL };
     VkDevice dev = NULL;
     if (v.CreateDevice(phys, &dci, NULL, &dev) != 0 || !dev) { v.DestroyInstance(inst, NULL); vkf_dlclose(v.lib); return -3; }
     VkQueue queue = NULL;
