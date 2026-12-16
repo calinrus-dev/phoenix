@@ -34,7 +34,7 @@ Phoenix separates **device-agnostic pixel/DSP math** from **hardware execution s
 
 ### 4. Portable Vulkan 1.1+ Compute 2D/3D Acoustic FDTD Solver (`pal/phx_vk_fdtd.c` + `pal/shaders/fdtd_wave.comp`)
 
-- **Zero-Header Cross-Vendor Wave Simulation:** Uses runtime `dlopen` Vulkan 1.1+ compute with embedded SPIR-V (`pal/phx_vk_fdtd_spv.h`) to solve the discrete 2D/3D acoustic wave equation with absorbing PML boundaries, per-voxel material reflection/absorption, and strict CFL stability validation.
+- **Zero-Header Cross-Vendor Wave Simulation:** Uses runtime `dlopen` Vulkan 1.1+ compute (`libvulkan.so.1` / `vulkan-1.dll` / macOS `libvulkan.1.dylib` + `libMoltenVK.dylib` with automatic `VK_KHR_portability_enumeration` & `VK_KHR_portability_subset` negotiation) with embedded SPIR-V (`pal/phx_vk_fdtd_spv.h`) to solve the discrete 2D/3D acoustic wave equation with absorbing PML boundaries, per-voxel material reflection/absorption, and strict CFL stability validation.
 - **CPU/GPU Numerical Parity & Engine Integration:** Verified `< 1e-4` parity against CPU SIMD 2D `Fdtd2DSolver`, exposed both via `phoenix acoustic-bake --dims 2d|3d --gpu` (exporting Float32 WAV IRs for `PartitionedConvolver`) and directly as a C11 ABI (`pal/phx_vk_fdtd.h`, `<= 4` scalar args) for downstream game engines such as Malphas Engine.
 
 ## Measured GPU Performance (RTX 3070 Ti Laptop GPU)

@@ -30,6 +30,8 @@ extern "C" {
 #define PHX_AUDIO_BACKEND_PIPEWIRE  2u
 #define PHX_AUDIO_BACKEND_ALSA      3u
 #define PHX_AUDIO_BACKEND_WASAPI    4u
+#define PHX_AUDIO_BACKEND_COREAUDIO 5u
+#define PHX_AUDIO_BACKEND_AAUDIO    6u
 
 /* Stream mode flags */
 #define PHX_AUDIO_FLAG_PLAYBACK   (1u << 0)
@@ -56,7 +58,7 @@ typedef void (*PhxAudioCallback)(
 
 /* Stream open descriptor (passed by pointer to keep ABI <= 4 args). */
 typedef struct {
-    uint32_t backend_pref;    /* PHX_AUDIO_BACKEND_* (0 = auto: PipeWire -> ALSA -> WASAPI -> null) */
+    uint32_t backend_pref;    /* PHX_AUDIO_BACKEND_* (0 = auto: PipeWire -> ALSA / WASAPI / CoreAudio / AAudio -> null) */
     uint32_t sample_rate;     /* e.g. 48000 (default 48000 if 0) */
     uint32_t channels;        /* 1..8 (default 2 if 0) */
     uint32_t quantum_frames;  /* 64..1024 (default 128 if 0) */

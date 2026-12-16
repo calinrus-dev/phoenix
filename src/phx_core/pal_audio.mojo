@@ -8,6 +8,8 @@ comptime PHX_AUDIO_BACKEND_NULL: UInt32 = 1
 comptime PHX_AUDIO_BACKEND_PIPEWIRE: UInt32 = 2
 comptime PHX_AUDIO_BACKEND_ALSA: UInt32 = 3
 comptime PHX_AUDIO_BACKEND_WASAPI: UInt32 = 4
+comptime PHX_AUDIO_BACKEND_COREAUDIO: UInt32 = 5
+comptime PHX_AUDIO_BACKEND_AAUDIO: UInt32 = 6
 
 
 @always_inline
@@ -32,6 +34,8 @@ struct AudioDeviceProbeResult(Copyable, Movable):
     var pipewire_available: Bool
     var alsa_available: Bool
     var wasapi_available: Bool
+    var coreaudio_available: Bool
+    var aaudio_available: Bool
     var pipewire_version: String
     var device_ids: List[String]
     var device_names: List[String]
@@ -41,6 +45,8 @@ struct AudioDeviceProbeResult(Copyable, Movable):
         self.pipewire_available = False
         self.alsa_available = False
         self.wasapi_available = False
+        self.coreaudio_available = False
+        self.aaudio_available = False
         self.pipewire_version = String("")
         self.device_ids = List[String]()
         self.device_names = List[String]()
@@ -58,6 +64,14 @@ struct AudioDeviceProbeResult(Copyable, Movable):
             if parts.byte_length() > 0:
                 parts += ", "
             parts += "WASAPI IAudioClient3"
+        if self.coreaudio_available:
+            if parts.byte_length() > 0:
+                parts += ", "
+            parts += "CoreAudio AudioUnit (dlopen)"
+        if self.aaudio_available:
+            if parts.byte_length() > 0:
+                parts += ", "
+            parts += "Android AAudio (dlopen)"
         if parts.byte_length() > 0:
             parts += ", "
         parts += "Null-Offline (" + String(len(self.device_ids)) + " devices)"
@@ -92,7 +106,12 @@ def pal_audio_probe_devices() -> AudioDeviceProbeResult:
     for i in range(dev_cnt):
         var off = 64 + i * DEV_STRIDE
         var du = Pointer[UInt32, ImmutAnyOrigin](unsafe_from_address=base + off)
-        res.device_backends.append(du[unsafe_offset=0])
+        var bid = du[unsafe_offset=0]
+        if bid == PHX_AUDIO_BACKEND_COREAUDIO:
+            res.coreaudio_available = True
+        elif bid == PHX_AUDIO_BACKEND_AAUDIO:
+            res.aaudio_available = True
+        res.device_backends.append(bid)
         res.device_ids.append(_read_cstr(base, off + 24, 96))
         res.device_names.append(_read_cstr(base, off + 120, 96))
 

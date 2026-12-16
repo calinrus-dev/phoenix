@@ -22,8 +22,8 @@ void     phx_audio_restore_ftz_daz(uint32_t prev_state, uint32_t was_supported);
 void phx_audio_str_copy(char* dst, size_t cap, const char* src);
 void phx_audio_record_cb_timing(PhxAudioStream* s, uint64_t dt_ns, uint32_t frames);
 
-/* Minimal ABI-exact PipeWire 0.3 & ALSA dlopen function tables */
-#if !defined(_WIN32)
+/* Minimal ABI-exact PipeWire 0.3 & ALSA dlopen function tables (Linux desktop) */
+#if defined(__linux__) && !defined(__ANDROID__)
 typedef struct {
     uint32_t offset;
     uint32_t size;
@@ -127,6 +127,40 @@ typedef struct {
     char* (*snd_device_name_get_hint)(const void* hint, const char* id);
     int (*snd_device_name_free_hint)(void** hints);
 } PhxAlsaApi;
+#elif defined(__APPLE__)
+typedef struct {
+    void* lib;
+    void*   (*AudioComponentFindNext)(void* in_comp, const void* in_desc);
+    int32_t (*AudioComponentInstanceNew)(void* in_comp, void** out_inst);
+    int32_t (*AudioComponentInstanceDispose)(void* in_inst);
+    int32_t (*AudioUnitSetProperty)(void* in_unit, uint32_t in_id, uint32_t in_scope, uint32_t in_elem, const void* in_data, uint32_t in_size);
+    int32_t (*AudioUnitInitialize)(void* in_unit);
+    int32_t (*AudioUnitUninitialize)(void* in_unit);
+    int32_t (*AudioOutputUnitStart)(void* in_unit);
+    int32_t (*AudioOutputUnitStop)(void* in_unit);
+} PhxCoreAudioApi;
+#elif defined(__ANDROID__)
+typedef int32_t (*PhxAAudioDataCb)(void* stream, void* user_data, void* audio_data, int32_t num_frames);
+typedef struct {
+    void* lib;
+    int32_t (*AAudio_createStreamBuilder)(void** out_builder);
+    int32_t (*AAudioStreamBuilder_delete)(void* builder);
+    void    (*AAudioStreamBuilder_setDirection)(void* builder, int32_t dir);
+    void    (*AAudioStreamBuilder_setSharingMode)(void* builder, int32_t mode);
+    void    (*AAudioStreamBuilder_setFormat)(void* builder, int32_t fmt);
+    void    (*AAudioStreamBuilder_setChannelCount)(void* builder, int32_t ch);
+    void    (*AAudioStreamBuilder_setSampleRate)(void* builder, int32_t rate);
+    void    (*AAudioStreamBuilder_setPerformanceMode)(void* builder, int32_t mode);
+    void    (*AAudioStreamBuilder_setFramesPerDataCallback)(void* builder, int32_t frames);
+    void    (*AAudioStreamBuilder_setDataCallback)(void* builder, PhxAAudioDataCb cb, void* user_data);
+    int32_t (*AAudioStreamBuilder_openStream)(void* builder, void** out_stream);
+    int32_t (*AAudioStream_getSampleRate)(void* stream);
+    int32_t (*AAudioStream_getChannelCount)(void* stream);
+    int32_t (*AAudioStream_getFramesPerBurst)(void* stream);
+    int32_t (*AAudioStream_requestStart)(void* stream);
+    int32_t (*AAudioStream_requestStop)(void* stream);
+    int32_t (*AAudioStream_close)(void* stream);
+} PhxAAudioApi;
 #endif
 
 struct PhxAudioStream {
@@ -151,7 +185,7 @@ struct PhxAudioStream {
     char             backend_name[32];
     char             device_name[PHX_AUDIO_NAME_MAX];
 
-#if !defined(_WIN32)
+#if defined(__linux__) && !defined(__ANDROID__)
     PhxPwApi          pw;
     void*             pw_loop;
     void*             pw_out_stream;
@@ -169,6 +203,13 @@ struct PhxAudioStream {
     int               alsa_thread_started;
     pthread_t         alsa_thread;
     float*            alsa_stage_buf;
+#elif defined(__APPLE__)
+    PhxCoreAudioApi   ca;
+    void*             ca_unit;
+    int               ca_initialized;
+#elif defined(__ANDROID__)
+    PhxAAudioApi      aaudio;
+    void*             aaudio_stream;
 #else
     void*             wasapi_ole;
     void*             wasapi_avrt;
@@ -180,12 +221,22 @@ struct PhxAudioStream {
 #endif
 };
 
-#if !defined(_WIN32)
+#if defined(__linux__) && !defined(__ANDROID__)
 int  phx_audio_load_pipewire(PhxPwApi* api);
 int  phx_audio_open_alsa(PhxAudioStream* s, const PhxAudioConfig* cfg);
 int  phx_audio_start_alsa(PhxAudioStream* s);
 void phx_audio_stop_alsa(PhxAudioStream* s);
 void phx_audio_close_alsa(PhxAudioStream* s);
+#elif defined(__APPLE__)
+int  phx_audio_open_coreaudio(PhxAudioStream* s, const PhxAudioConfig* cfg);
+int  phx_audio_start_coreaudio(PhxAudioStream* s);
+void phx_audio_stop_coreaudio(PhxAudioStream* s);
+void phx_audio_close_coreaudio(PhxAudioStream* s);
+#elif defined(__ANDROID__)
+int  phx_audio_open_aaudio(PhxAudioStream* s, const PhxAudioConfig* cfg);
+int  phx_audio_start_aaudio(PhxAudioStream* s);
+void phx_audio_stop_aaudio(PhxAudioStream* s);
+void phx_audio_close_aaudio(PhxAudioStream* s);
 #else
 int  phx_audio_open_wasapi(PhxAudioStream* s, const PhxAudioConfig* cfg);
 int  phx_audio_start_wasapi(PhxAudioStream* s);

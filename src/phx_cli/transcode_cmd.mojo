@@ -113,16 +113,13 @@ def cmd_devices(as_json: Bool):
             + String(vinfo.api_patch)
             + '","vram_mib":'
             + String(vinfo.vram_mib())
-            + '},"audio":{"pipewire":'
-            + ("true" if ainfo.pipewire_available else "false")
-            + ',"pipewire_version":"'
-            + ainfo.pipewire_version
-            + '","alsa":'
-            + ("true" if ainfo.alsa_available else "false")
-            + ',"wasapi":'
-            + ("true" if ainfo.wasapi_available else "false")
-            + ',"devices":'
-            + devs_json
+            + '},"audio":{"pipewire":' + ("true" if ainfo.pipewire_available else "false")
+            + ',"pipewire_version":"' + ainfo.pipewire_version
+            + '","alsa":' + ("true" if ainfo.alsa_available else "false")
+            + ',"wasapi":' + ("true" if ainfo.wasapi_available else "false")
+            + ',"coreaudio":' + ("true" if ainfo.coreaudio_available else "false")
+            + ',"aaudio":' + ("true" if ainfo.aaudio_available else "false")
+            + ',"devices":' + devs_json
             + '},"codecs":{"dav1d":'
             + ("true" if has_dav1d() else "false")
             + ',"svt_av1":'
