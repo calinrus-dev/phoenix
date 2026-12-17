@@ -59,6 +59,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Exercise changing CPU strip worker limits on Apple Silicon
+        timeout-minutes: 2
+        run: |
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ipal -Ideps/stolas/pal deps/stolas/pal/stolas_jobs.c tests/test_dispatch.c -o /tmp/test_phx_dispatch
+          /tmp/test_phx_dispatch
       - name: Compile macOS CoreAudio + MoltenVK FDTD PAL & run ASan/UBSan test
         run: |
           clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \

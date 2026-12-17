@@ -12,6 +12,8 @@ The [saved run](results.json) used Phoenix built with Mojo 1.2 and FFmpeg n9.1. 
 - **Checks** The harness compares RGB output in Bench 1, the first Y4M frame in Benches 2 and 2B, and audio samples and loudness in Bench 3. The [interop suite](../tests/test_interop.py) checks decoding and container structure on separate fixtures. Successful decoding alone does not measure video quality.
 - **Reproduction** Run `pixi run bench` in a fresh checkout. The command replaces `bench/results.json`. Available codecs and devices determine which cases run.
 
+The recorded timings predate the [Stolas worker barrier fix](https://github.com/calinrus-dev/stolas/pull/2). Re-run the same workloads before drawing conclusions about multi-thread throughput with the updated pool.
+
 ## Recorded results
 
 | Workload | Mode | Phoenix v0.4 (Mojo 1.2) | Baseline (`ffmpeg n9.1` / CPU) | Baseline time / Phoenix time | Checks |

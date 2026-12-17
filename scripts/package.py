@@ -19,7 +19,7 @@ PKG_DIR = DIST_DIR / "packages"
 VERSION = "0.4.0"
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from build import build_cli, detect_codec_flags  # noqa: E402
+from build import _find_host_cc, build_cli, detect_codec_flags  # noqa: E402
 
 # Ordered by DAG topological dependency so each `.mojoc` resolves only already-built `.mojoc` deps.
 PACKAGE_DAG: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -81,9 +81,7 @@ def build_source_tarball() -> Path:
         _add_dir_to_tar(tf, ROOT / "pal", f"{stem}/pal")
         stolas_pal = ROOT / "deps" / "stolas" / "pal"
         for sf in ("stolas_abi.h", "stolas_os.h", "stolas_os.c", "stolas_jobs.h", "stolas_jobs.c"):
-            fp = stolas_pal / sf
-            if fp.exists():
-                tf.add(fp, arcname=f"{stem}/deps/stolas/pal/{sf}", recursive=False)
+            tf.add(stolas_pal / sf, arcname=f"{stem}/deps/stolas/pal/{sf}", recursive=False)
         for doc_file in ("LICENSE-MIT", "LICENSE-APACHE", "README.md"):
             fp = ROOT / doc_file
             if fp.exists():
@@ -116,9 +114,14 @@ def build_relocatable_bundle() -> Path:
         shutil.copy2(hdr, inc_dir / hdr.name)
     stolas_pal = ROOT / "deps" / "stolas" / "pal"
     for shdr in ("stolas_abi.h", "stolas_os.h", "stolas_jobs.h"):
-        fp = stolas_pal / shdr
-        if fp.exists():
-            shutil.copy2(fp, inc_dir / shdr)
+        shutil.copy2(stolas_pal / shdr, inc_dir / shdr)
+
+    # Exercise the staged headers and archive without any checkout include paths.
+    consumer = ROOT / "build" / "test_dispatch_bundle"
+    _run([_find_host_cc(), "-std=c11", "-O2", "-I", str(inc_dir), str(ROOT / "tests" / "test_dispatch.c"),
+          str(lib_dir / "libphoenix_pal.a"), "-pthread", "-o", str(consumer)])
+    subprocess.run([str(consumer)], check=True, timeout=30)
+
     for lic in ("LICENSE-MIT", "LICENSE-APACHE"):
         fp = ROOT / lic
         if fp.exists():

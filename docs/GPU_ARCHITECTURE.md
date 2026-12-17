@@ -10,6 +10,8 @@ Phoenix separates **device-agnostic pixel/DSP math** from **hardware execution s
 - Ending a graph in `DeviceGPU` when writing to a host sink fails graph validation unless an explicit `to_host()` transfer is present. Phoenix never silently injects hidden PCIe transfers.
 - Passing `--gpu` to `phoenix run` or `phoenix transcode` explicitly wraps the filter stage in `to_device() |> ... |> to_host()`.
 
+The [Stolas worker barrier](ARCHITECTURE.md) covers CPU strip dispatches in `HostLinear`. A transition to `DeviceGPU` still requires an explicit transfer and device synchronization.
+
 ## Shipped Accelerator Backends (v0.4)
 
 ### 1. CUDA Driver + NVRTC JIT (`pal/phx_gpu.c` + `phx_dsp/gpu_pipeline.mojo`)

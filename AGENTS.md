@@ -33,6 +33,7 @@ Rules for AI coding agents and automated contributors working in `phoenix`:
      - Audio biquad EQ, Cytomic SVF, and ITU-R BS.1770-4 K-weighting filters maintain internal state in `Float64`; 2D/3D FDTD enforces strict CFL stability bounds.
    - **Zero-Intermediate-Frame Fusion & Hybrid-Core Threading:**
      - Multi-stage video pixel pipelines stream through `<= 24 KiB`/thread L1 scratch strips (fitting 32 KiB E-core L1d) with dynamic atomic work-stealing scheduling via `deps/stolas/pal/stolas_jobs.c` (persistent workers + caller as worker 0).
+     - When updating Stolas, keep the alternating thread limits in `tests/test_dispatch.c` covered by ThreadSanitizer and the packaged PAL consumer.
      - Lanczos3 resampling uses a sliding-window line ring buffer rather than allocating a full intermediate frame.
    - **Mojo 1.2.0 Idioms & C11 Discipline:**
      - `src/` is Mojo 1.2.0 (`comptime`, `Pointer`, `Span`, `def`, `--Werror`, zero Python).

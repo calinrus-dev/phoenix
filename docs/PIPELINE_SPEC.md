@@ -48,6 +48,8 @@ out low = rgb |> scale(640x360, filter=bilinear)   |> to_yuv420(matrix=bt709, ra
 | `to_yuv420` | `matrix=bt601\|bt709\|bt2020`, `range=limited\|full` | `RGB` -> `YUV420p` | Fused into strip store pass |
 | `to_device` / `to_host` | `domain=gpu\|cpu` | Explicit memory-domain transfer node | Required whenever crossing `HostLinear` <-> `DeviceGPU` |
 
+CPU video stages may change the thread limit between batches. Each output row must be processed exactly once, including when a small batch follows a larger one.
+
 ### Audio Operations
 | Operation | Parameters | Precision Contract | Optimization Behavior |
 | :--- | :--- | :--- | :--- |
