@@ -196,9 +196,8 @@ def test_pal() -> None:
     print("+", str(out_bin), flush=True)
     subprocess.run([str(out_bin)], cwd=ROOT, env=env, check=True)
 
-    # ThreadSanitizer (TSan) verification on lock-free 64B SPSC rings & null audio backend
     tsan_bin = BUILD_DIR / "tests" / "test_audio_tsan"
-    tsan_cmd = [
+    tsan_base = [
         cc,
         "-std=c11",
         "-O2",
@@ -215,6 +214,9 @@ def test_pal() -> None:
         str(STOLAS_PAL_DIR),
         str(STOLAS_PAL_DIR / "stolas_os.c"),
         str(STOLAS_PAL_DIR / "stolas_jobs.c"),
+    ]
+    tsan_cmd = [
+        *tsan_base,
         str(PAL_DIR / "phx_audio_io.c"),
         str(PAL_DIR / "phx_audio_backends.c"),
         str(PAL_DIR / "phx_audio_stream.c"),
@@ -228,6 +230,10 @@ def test_pal() -> None:
     tsan_env["TSAN_OPTIONS"] = "halt_on_error=1:second_deadlock_stack=1"
     print("+", str(tsan_bin), flush=True)
     subprocess.run([str(tsan_bin)], cwd=ROOT, env=tsan_env, check=True)
+
+    dispatch = out_bin.parent / "test_dispatch_tsan"
+    _run([*tsan_base, str(ROOT / "tests" / "test_dispatch.c"), "-o", str(dispatch), "-ldl"], env=_mojo_env())
+    subprocess.run([str(dispatch)], cwd=ROOT, env=tsan_env, check=True, timeout=30)
 
 
 def build_cli(opt_level: str = "3", bitexact: bool = False) -> Path:

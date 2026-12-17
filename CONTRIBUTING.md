@@ -16,7 +16,7 @@ pixi run test
 
 This runs all 13 verification gates:
 1. `scripts/check_hygiene.py` — file-size limits, strict unidirectional imports, single FFI boundary, zero Python in `src/`, valid doc links.
-2. `scripts/build.py --test-pal` — strict C11 compilation (`-Wall -Wextra -Werror`, Win64 MSVC `/W4 /WX` in CI) plus Clang ASan/UBSan and Clang TSan (1M-message SPSC audio ring) stress tests across `deps/stolas` + `pal/phx_*.c`.
+2. `scripts/build.py --test-pal` compiles the C11 PAL with warnings as errors and runs ASan/UBSan checks. TSan covers the 1M-message SPSC audio ring and 600 strip dispatches with changing thread limits.
 3. `scripts/check_standalone.py` — isolated compilation of all 6 standalone packages (`phx_audio`, `phx_core`, `phx_io`, `phx_dsp`, `phx_codec`, `phx_graph`) with only their allowed dependencies.
 4. Full Mojo 1.2 test suite (`audio`, `core`, `io`, `dsp`, `codec`, `graph`, `cli`), 198 container fuzz tests, 18 FFmpeg interop tests, and out-of-tree zero-PAL/zero-heap (`llvm-nm -u`) `phx_audio` consumer test compiled with `--Werror`.
 

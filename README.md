@@ -87,6 +87,8 @@ phoenix bench --gpu -n 60
 
 Run `pixi run test` for the full suite, `pixi run build-packages` for standalone Mojo packages, or `pixi run dist` for the distributable archive.
 
+After pulling changes, run `git submodule update --init --recursive` before rebuilding. The [pinned Stolas revision](https://github.com/calinrus-dev/stolas/pull/2) fixes a race when successive CPU operations use different thread limits. Packaging runs a [C consumer](tests/test_dispatch.c) against the staged headers and static library.
+
 ## Documentation
 
 - [Architecture Overview](docs/ARCHITECTURE.md)
