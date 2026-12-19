@@ -1,4 +1,5 @@
 """Physically accurate linear-space Lanczos3/Bilinear GPU mipmap chain generator (sRGB + Normal-Map)."""
+from std.memory import OpaquePointer
 
 from std.benchmark import keep
 from std.math import pow, sqrt
@@ -73,11 +74,11 @@ def _mip_horiz_worker(
 ) abi("C"):
     _ = worker_id
     var ctx = raw_ctx.unsafe_bitcast[_MipHorizCtx]()[unsafe_offset=0]
-    var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=ctx.src_addr)
+    var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ctx.src_addr)
     var tmp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=ctx.tmp_addr)
-    var starts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=ctx.starts_addr)
-    var counts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=ctx.counts_addr)
-    var weights = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=ctx.weights_addr)
+    var starts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=ctx.starts_addr)
+    var counts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=ctx.counts_addr)
+    var weights = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ctx.weights_addr)
 
     for y in range(Int(start_y), Int(end_y)):
         var srow = y * ctx.src_w * 4
@@ -115,11 +116,11 @@ def _mip_vert_worker(
 ) abi("C"):
     _ = worker_id
     var ctx = raw_ctx.unsafe_bitcast[_MipVertCtx]()[unsafe_offset=0]
-    var tmp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=ctx.tmp_addr)
+    var tmp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ctx.tmp_addr)
     var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=ctx.dst_addr)
-    var starts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=ctx.starts_addr)
-    var counts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=ctx.counts_addr)
-    var weights = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=ctx.weights_addr)
+    var starts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=ctx.starts_addr)
+    var counts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=ctx.counts_addr)
+    var weights = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ctx.weights_addr)
 
     for dy in range(Int(start_y), Int(end_y)):
         var st = Int(starts[unsafe_offset=dy])
@@ -238,7 +239,7 @@ def _encode_linear_to_u8(
     dst_addr: Int,
 ) -> Tuple[Float64, Float64]:
     """Encodes linear Float32 RGBA to RGBA8; returns (mean_linear_luma, max_normal_len_err)."""
-    var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=lin_addr)
+    var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=lin_addr)
     var dst = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=dst_addr)
     var sum_luma: Float64 = 0.0
     var max_nerr: Float64 = 0.0
@@ -327,7 +328,7 @@ def generate_mipchain_rgba8(
     var cur_w = width
     var cur_h = height
     var cur_lin = List[Float32](length=cur_w * cur_h * 4, fill=Float32(0.0))
-    var src_u8 = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=base_rgba_addr)
+    var src_u8 = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=base_rgba_addr)
     var inv255 = Float32(1.0 / 255.0)
     for i in range(cur_w * cur_h):
         var off = i * 4

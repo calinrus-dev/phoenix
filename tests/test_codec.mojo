@@ -60,8 +60,8 @@ def _make_pattern_frame(w: Int, h: Int, idx: Int) raises -> VideoFrame:
 
 
 def _luma_psnr(ref a: VideoFrame, ref b: VideoFrame) -> Float64:
-    var pa = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=a.plane_addr(0))
-    var pb = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=b.plane_addr(0))
+    var pa = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=a.plane_addr(0))
+    var pb = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=b.plane_addr(0))
     var mse: Float64 = 0.0
     var n = a.width * a.height
     for y in range(a.height):

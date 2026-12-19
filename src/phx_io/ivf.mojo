@@ -38,7 +38,7 @@ struct IvfInfo(Copyable, Movable):
 def parse_ivf_header(data_addr: Int, size: Int) raises -> IvfInfo:
     if size < 32:
         raise Error("File too small to be IVF")
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=data_addr)
     if rd_fourcc(ptr, 0) != "DKIF":
         raise Error("Invalid IVF magic (expected DKIF)")
     var version = rd_u16_le(ptr, 4)

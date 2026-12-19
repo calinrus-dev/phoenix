@@ -101,37 +101,37 @@ struct AudioMeterSnapshot(Copyable, Movable, TrivialRegisterPassable):
 @always_inline
 def _load_write_relaxed(base: Int) -> UInt32:
     var p = Pointer[Atomic[UInt32], MutUntrackedOrigin](unsafe_from_address=base + SPSC_WRITE_OFF)
-    return p[].load[ordering=Ordering.RELAXED]()
+    return p[].load[ordering=Ordering.relaxed]()
 
 
 @always_inline
 def _load_write_acquire(base: Int) -> UInt32:
     var p = Pointer[Atomic[UInt32], MutUntrackedOrigin](unsafe_from_address=base + SPSC_WRITE_OFF)
-    return p[].load[ordering=Ordering.ACQUIRE]()
+    return p[].load[ordering=Ordering.acquire]()
 
 
 @always_inline
 def _store_write_release(base: Int, val: UInt32):
     var p = Pointer[Atomic[UInt32], MutUntrackedOrigin](unsafe_from_address=base + SPSC_WRITE_OFF)
-    p[].store[ordering=Ordering.RELEASE](val)
+    p[].store[ordering=Ordering.release](val)
 
 
 @always_inline
 def _load_read_relaxed(base: Int) -> UInt32:
     var p = Pointer[Atomic[UInt32], MutUntrackedOrigin](unsafe_from_address=base + SPSC_READ_OFF)
-    return p[].load[ordering=Ordering.RELAXED]()
+    return p[].load[ordering=Ordering.relaxed]()
 
 
 @always_inline
 def _load_read_acquire(base: Int) -> UInt32:
     var p = Pointer[Atomic[UInt32], MutUntrackedOrigin](unsafe_from_address=base + SPSC_READ_OFF)
-    return p[].load[ordering=Ordering.ACQUIRE]()
+    return p[].load[ordering=Ordering.acquire]()
 
 
 @always_inline
 def _store_read_release(base: Int, val: UInt32):
     var p = Pointer[Atomic[UInt32], MutUntrackedOrigin](unsafe_from_address=base + SPSC_READ_OFF)
-    p[].store[ordering=Ordering.RELEASE](val)
+    p[].store[ordering=Ordering.release](val)
 
 
 struct AudioCmdRing(Copyable, Movable, TrivialRegisterPassable):
@@ -207,7 +207,7 @@ struct AudioCmdRing(Copyable, Movable, TrivialRegisterPassable):
         if w == r:
             return PHX_AUD_ERR_EMPTY
         var slot_idx = Int(r & self.mask)
-        var p = Pointer[AudioCmd, ImmutAnyOrigin](
+        var p = Pointer[AudioCmd, ImmAnyOrigin](
             unsafe_from_address=self.base_addr + SPSC_HEADER_BYTES
         )
         out_cmd = p[unsafe_offset=slot_idx]
@@ -272,7 +272,7 @@ struct AudioMeterRing(Copyable, Movable, TrivialRegisterPassable):
         if w == r:
             return PHX_AUD_ERR_EMPTY
         var slot_idx = Int(r & self.mask)
-        var p = Pointer[AudioMeterSnapshot, ImmutAnyOrigin](
+        var p = Pointer[AudioMeterSnapshot, ImmAnyOrigin](
             unsafe_from_address=self.base_addr + SPSC_HEADER_BYTES
         )
         out_snap = p[unsafe_offset=slot_idx]
@@ -361,7 +361,7 @@ struct AudioPcmRing(Copyable, Movable, TrivialRegisterPassable):
             return 0
 
         var ch = self.channels
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_addr)
         var dst = Pointer[Float32, MutUntrackedOrigin](
             unsafe_from_address=self.base_addr + SPSC_HEADER_BYTES
         )
@@ -385,7 +385,7 @@ struct AudioPcmRing(Copyable, Movable, TrivialRegisterPassable):
             return 0
 
         var ch = self.channels
-        var src = Pointer[Float32, ImmutAnyOrigin](
+        var src = Pointer[Float32, ImmAnyOrigin](
             unsafe_from_address=self.base_addr + SPSC_HEADER_BYTES
         )
         var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_addr)
@@ -411,7 +411,7 @@ struct AudioPcmRing(Copyable, Movable, TrivialRegisterPassable):
             return False
         var ch = self.channels
         var slot = Int(r & self.mask) * ch
-        var src = Pointer[Float32, ImmutAnyOrigin](
+        var src = Pointer[Float32, ImmAnyOrigin](
             unsafe_from_address=self.base_addr + SPSC_HEADER_BYTES
         )
         out_l = src[unsafe_offset=slot]

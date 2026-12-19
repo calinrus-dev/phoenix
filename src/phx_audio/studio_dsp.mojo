@@ -284,10 +284,10 @@ struct VcaDynamics(Copyable, Movable, TrivialRegisterPassable):
         """Processes planar stereo audio in-place; uses external sidechain if non-zero."""
         var lp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=left_addr)
         var rp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=right_addr)
-        var sc_l = Pointer[Float32, ImmutAnyOrigin](
+        var sc_l = Pointer[Float32, ImmAnyOrigin](
             unsafe_from_address=sidechain_l_addr if sidechain_l_addr != 0 else left_addr
         )
-        var sc_r = Pointer[Float32, ImmutAnyOrigin](
+        var sc_r = Pointer[Float32, ImmAnyOrigin](
             unsafe_from_address=sidechain_r_addr if sidechain_r_addr != 0 else right_addr
         )
         var att = self.attack_coeff
@@ -491,7 +491,7 @@ struct FractionalStereoDelay(Copyable, Movable, TrivialRegisterPassable):
 
     @always_inline
     def _read_hermite(
-        self, ptr: Pointer[Float32, ImmutAnyOrigin], d_samples: Float64
+        self, ptr: Pointer[Float32, ImmAnyOrigin], d_samples: Float64
     ) -> Float64:
         var d = d_samples
         var max_d = Float64(self.buf_len - 4)
@@ -519,7 +519,7 @@ struct FractionalStereoDelay(Copyable, Movable, TrivialRegisterPassable):
     @always_inline
     def _read_thiran(
         self,
-        ptr: Pointer[Float32, ImmutAnyOrigin],
+        ptr: Pointer[Float32, ImmAnyOrigin],
         d_samples: Float64,
         mut prev_in: Float64,
         mut prev_out: Float64,
@@ -546,8 +546,8 @@ struct FractionalStereoDelay(Copyable, Movable, TrivialRegisterPassable):
             return
         var lp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=left_addr)
         var rp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=right_addr)
-        var bl_r = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.buf_l_addr)
-        var br_r = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.buf_r_addr)
+        var bl_r = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.buf_l_addr)
+        var br_r = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.buf_r_addr)
         var bl_w = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.buf_l_addr)
         var br_w = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.buf_r_addr)
         var fb = self.feedback
@@ -632,8 +632,8 @@ struct StereoChorusFlanger(Copyable, Movable, TrivialRegisterPassable):
         var d_phase = DSP_TWO_PI * self.rate_hz / sr
         var lp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=left_addr)
         var rp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=right_addr)
-        var bl_r = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.delay.buf_l_addr)
-        var br_r = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.delay.buf_r_addr)
+        var bl_r = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.delay.buf_l_addr)
+        var br_r = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.delay.buf_r_addr)
         var bl_w = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.delay.buf_l_addr)
         var br_w = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.delay.buf_r_addr)
         var base_s = self.base_delay_ms * 0.001 * sr

@@ -462,9 +462,9 @@ struct ModalSynthSimd(Copyable, Movable, TrivialRegisterPassable):
         self._rebuild_coeffs(1.0, 0.31)
 
     def _rebuild_coeffs(mut self, pitch_scale: Float64, hit_pos: Float64):
-        var fp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.base_freq_addr)
-        var tp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.base_tau_addr)
-        var ap = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.base_amp_addr)
+        var fp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.base_freq_addr)
+        var tp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.base_tau_addr)
+        var ap = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.base_amp_addr)
         var a1p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.a1_addr)
         var a2p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.a2_addr)
         var gp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.gain_addr)
@@ -522,10 +522,9 @@ struct ModalSynthSimd(Copyable, Movable, TrivialRegisterPassable):
         if self.a1_addr == 0 or out_addr == 0 or num_frames <= 0:
             return
         var out = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_addr)
-        var ext = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=ext_exc_addr)
-        var a1p = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.a1_addr)
-        var a2p = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.a2_addr)
-        var gp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.gain_addr)
+        var a1p = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.a1_addr)
+        var a2p = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.a2_addr)
+        var gp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.gain_addr)
         var y1p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.y1_addr)
         var y2p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.y2_addr)
         var nb = self.num_banks
@@ -538,7 +537,7 @@ struct ModalSynthSimd(Copyable, Movable, TrivialRegisterPassable):
                 exc = self.exc_vel * Float32(sin(PHYS_PI * Float64(idx + 1) / Float64(self.exc_len + 1)))
                 self.exc_rem -= 1
             if ext_exc_addr != 0:
-                exc += ext[unsafe_offset=i]
+                exc += Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ext_exc_addr)[unsafe_offset=i]
 
             var exc_v = SIMD[DType.float32, MODAL_W](exc)
             var sum_v = SIMD[DType.float32, MODAL_W](0.0)

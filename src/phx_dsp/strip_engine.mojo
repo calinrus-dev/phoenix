@@ -1,4 +1,5 @@
 """L1-resident strip-streaming fused video SIMD engine with persistent per-worker ring buffers."""
+from std.memory import OpaquePointer
 
 from std.benchmark import keep
 from phx_core import (
@@ -64,9 +65,9 @@ def _yuv420p_to_rgb24_worker(
     var u_up = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=scratch_addr)
     var v_up = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=scratch_addr + row_aligned)
 
-    var y_base = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=ctx.y_addr)
-    var u_base = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=ctx.u_addr)
-    var v_base = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=ctx.v_addr)
+    var y_base = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=ctx.y_addr)
+    var u_base = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=ctx.u_addr)
+    var v_base = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=ctx.v_addr)
     var dst_base = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=ctx.dst_addr)
 
     for row in range(Int(start_row), Int(end_row)):
@@ -94,8 +95,8 @@ def _yuv420p_to_rgb24_worker(
 
         var y_row = y_base.unsafe_offset(row * ctx.y_stride)
         var d_row = dst_base.unsafe_offset(row * ctx.dst_stride)
-        var u_ro = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(u_up))
-        var v_ro = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(v_up))
+        var u_ro = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(u_up))
+        var v_ro = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(v_up))
 
         var x = 0
         while x + 16 <= w:
@@ -322,12 +323,12 @@ def _fused_worker(
     var dst_w = c.dst_w
     var src_uv_h = src_h >> 1
 
-    var src_y_base = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=c.src_y)
-    var src_u_base = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=c.src_u)
-    var src_v_base = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=c.src_v)
+    var src_y_base = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=c.src_y)
+    var src_u_base = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=c.src_u if c.src_u != 0 else c.src_y)
+    var src_v_base = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=c.src_v if c.src_v != 0 else c.src_y)
     var dst_p0 = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=c.dst_p0)
-    var dst_p1 = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=c.dst_p1)
-    var dst_p2 = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=c.dst_p2)
+    var dst_p1 = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=c.dst_p1 if c.dst_p1 != 0 else c.dst_p0)
+    var dst_p2 = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=c.dst_p2 if c.dst_p2 != 0 else c.dst_p0)
 
     var uv_row_bytes = (src_w + 63) & ~63
     var src_f32_stride = ((src_w + 32) + 15) & ~15
@@ -370,12 +371,12 @@ def _fused_worker(
                 u_up, v_up, r1, g1, b1, src_w, c.sc, c.affine, c.gamma_active, c.gamma_val, c.clamp_min, c.clamp_max,
             )
 
-            var r0_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(r0))
-            var g0_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(g0))
-            var b0_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(b0))
-            var r1_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(r1))
-            var g1_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(g1))
-            var b1_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(b1))
+            var r0_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(r0))
+            var g0_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(g0))
+            var b0_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(b0))
+            var r1_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(r1))
+            var g1_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(g1))
+            var b1_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(b1))
 
             if c.dst_pix_fmt == PIX_YUV420P:
                 store_rgb_pair_to_yuv420p(
@@ -393,16 +394,16 @@ def _fused_worker(
         return
 
     # Scaled path: persistent per-worker sliding-window ring buffer (zero malloc, tags persist across strips!)
-    var h_starts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_starts)
-    var h_counts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_counts)
-    var h_weights = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=c.h_weights)
-    var h_blk_starts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_blk_starts)
-    var h_blk_spans = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_blk_spans)
-    var h_blk_offsets = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.h_blk_offsets)
-    var h_blk_weights = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=c.h_blk_weights)
-    var v_starts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.v_starts)
-    var v_counts = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.v_counts)
-    var v_weights = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=c.v_weights)
+    var h_starts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=c.h_starts)
+    var h_counts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=c.h_counts)
+    var h_weights = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=c.h_weights)
+    var h_blk_starts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=c.h_blk_starts)
+    var h_blk_spans = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=c.h_blk_spans)
+    var h_blk_offsets = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=c.h_blk_offsets)
+    var h_blk_weights = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=c.h_blk_weights)
+    var v_starts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=c.v_starts)
+    var v_counts = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=c.v_counts)
+    var v_weights = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=c.v_weights)
 
     var ring_row_f32s = dst_f32_stride * 3
     var u_up = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=mem)
@@ -456,9 +457,9 @@ def _fused_worker(
                     var slot_addr = ring_base + slot * ring_row_f32s * 4
                     if c.h_has_blocks:
                         h_resample_row_f32_blocked(
-                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_r)),
-                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_g)),
-                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_b)),
+                            Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(tmp_r)),
+                            Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(tmp_g)),
+                            Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(tmp_b)),
                             Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr),
                             Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4),
                             Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8),
@@ -467,9 +468,9 @@ def _fused_worker(
                         )
                     else:
                         h_resample_row_f32(
-                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_r)),
-                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_g)),
-                            Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(tmp_b)),
+                            Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(tmp_r)),
+                            Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(tmp_g)),
+                            Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(tmp_b)),
                             Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr),
                             Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4),
                             Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8),
@@ -493,9 +494,9 @@ def _fused_worker(
                     var slot = (sy0 + k) & (RING_SLOTS - 1)
                     var wv = SIMD[DType.float32, 8](v_weights[unsafe_offset=vwb + k])
                     var slot_addr = ring_base + slot * ring_row_f32s * 4
-                    var pr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr)
-                    var pg = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4)
-                    var pb = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8)
+                    var pr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr)
+                    var pg = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4)
+                    var pb = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8)
                     ar0 = pr.unsafe_offset(x).unsafe_load[width=8]().fma(wv, ar0)
                     ag0 = pg.unsafe_offset(x).unsafe_load[width=8]().fma(wv, ag0)
                     ab0 = pb.unsafe_offset(x).unsafe_load[width=8]().fma(wv, ab0)
@@ -518,9 +519,9 @@ def _fused_worker(
                     var slot = (sy0 + k) & (RING_SLOTS - 1)
                     var wv = SIMD[DType.float32, 8](v_weights[unsafe_offset=vwb + k])
                     var slot_addr = ring_base + slot * ring_row_f32s * 4
-                    ar = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr).unsafe_offset(x).unsafe_load[width=8]().fma(wv, ar)
-                    ag = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4).unsafe_offset(x).unsafe_load[width=8]().fma(wv, ag)
-                    ab = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8).unsafe_offset(x).unsafe_load[width=8]().fma(wv, ab)
+                    ar = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr).unsafe_offset(x).unsafe_load[width=8]().fma(wv, ar)
+                    ag = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4).unsafe_offset(x).unsafe_load[width=8]().fma(wv, ag)
+                    ab = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8).unsafe_offset(x).unsafe_load[width=8]().fma(wv, ab)
                 dr.unsafe_offset(x).unsafe_store(ar)
                 dg.unsafe_offset(x).unsafe_store(ag)
                 db.unsafe_offset(x).unsafe_store(ab)
@@ -534,20 +535,20 @@ def _fused_worker(
                     var slot = (sy0 + k) & (RING_SLOTS - 1)
                     var wv = v_weights[unsafe_offset=vwb + k]
                     var slot_addr = ring_base + slot * ring_row_f32s * 4
-                    ar = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr)[unsafe_offset=x].fma(wv, ar)
-                    ag = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4)[unsafe_offset=x].fma(wv, ag)
-                    ab = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8)[unsafe_offset=x].fma(wv, ab)
+                    ar = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr)[unsafe_offset=x].fma(wv, ar)
+                    ag = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 4)[unsafe_offset=x].fma(wv, ag)
+                    ab = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=slot_addr + dst_f32_stride * 8)[unsafe_offset=x].fma(wv, ab)
                 dr[unsafe_offset=x] = ar
                 dg[unsafe_offset=x] = ag
                 db[unsafe_offset=x] = ab
                 x += 1
 
-        var r0_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(out_r0))
-        var g0_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(out_g0))
-        var b0_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(out_b0))
-        var r1_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(out_r1))
-        var g1_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(out_g1))
-        var b1_ro = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(out_b1))
+        var r0_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(out_r0))
+        var g0_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(out_g0))
+        var b0_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(out_b0))
+        var r1_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(out_r1))
+        var g1_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(out_g1))
+        var b1_ro = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(out_b1))
 
         if c.dst_pix_fmt == PIX_YUV420P:
             store_rgb_pair_to_yuv420p(

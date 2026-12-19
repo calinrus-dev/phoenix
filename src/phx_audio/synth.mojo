@@ -144,7 +144,7 @@ struct WavetableBank(Copyable, Movable, TrivialRegisterPassable):
         var i1 = (i0 + 1) & WT_MASK
         var pfrac = pos - Float32(Int(pos))
 
-        var ptr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.tables_addr)
+        var ptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.tables_addr)
         var b0 = m0 * WT_SIZE
         var b1 = m1 * WT_SIZE
         var v0 = ptr[unsafe_offset=b0 + i0] + (ptr[unsafe_offset=b0 + i1] - ptr[unsafe_offset=b0 + i0]) * pfrac

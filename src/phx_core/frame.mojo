@@ -169,8 +169,8 @@ struct VideoFrame(Copyable, Movable):
         return self.storage.data_addr() + self.plane(idx).offset
 
     @always_inline
-    def plane_read_ptr(self, idx: Int) -> Pointer[UInt8, ImmutAnyOrigin]:
-        return Pointer[UInt8, ImmutAnyOrigin](
+    def plane_read_ptr(self, idx: Int) -> Pointer[UInt8, ImmAnyOrigin]:
+        return Pointer[UInt8, ImmAnyOrigin](
             unsafe_from_address=self.plane_addr(idx)
         )
 

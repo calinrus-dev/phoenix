@@ -214,7 +214,7 @@ def encode_flac_file(
 def _unpack_decoded_flac(ref slots: List[Int64]) raises -> AudioFrame:
     var pcm_addr = Int(slots[0])
     var n_samples = Int(slots[1])
-    var p32 = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=Int(slots.unsafe_ptr()))
+    var p32 = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=Int(slots.unsafe_ptr()))
     var sr = Int(p32[unsafe_offset=4])
     var ch = Int(p32[unsafe_offset=5])
     keep(slots)

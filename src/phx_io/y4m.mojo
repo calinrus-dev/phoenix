@@ -44,7 +44,7 @@ struct Y4mFrameView(Copyable, Movable, TrivialRegisterPassable):
     var frame_index: Int
 
 
-def _parse_int_slice(ptr: Pointer[UInt8, ImmutAnyOrigin], start: Int, end: Int) raises -> Int:
+def _parse_int_slice(ptr: Pointer[UInt8, ImmAnyOrigin], start: Int, end: Int) raises -> Int:
     if start >= end:
         raise Error("Empty integer field in Y4M header")
     var val: Int = 0
@@ -57,7 +57,7 @@ def _parse_int_slice(ptr: Pointer[UInt8, ImmutAnyOrigin], start: Int, end: Int) 
 
 
 def _parse_ratio_slice(
-    ptr: Pointer[UInt8, ImmutAnyOrigin], start: Int, end: Int
+    ptr: Pointer[UInt8, ImmAnyOrigin], start: Int, end: Int
 ) raises -> Rational64:
     var colon = -1
     for i in range(start, end):
@@ -72,7 +72,7 @@ def _parse_ratio_slice(
 
 
 def _slice_equals(
-    ptr: Pointer[UInt8, ImmutAnyOrigin], start: Int, end: Int, literal: String
+    ptr: Pointer[UInt8, ImmAnyOrigin], start: Int, end: Int, literal: String
 ) -> Bool:
     var bytes = literal.as_bytes()
     if end - start != len(bytes):
@@ -86,7 +86,7 @@ def _slice_equals(
 def parse_y4m_header(data_addr: Int, size: Int) raises -> Y4mInfo:
     if size < 11:
         raise Error("File too small to be YUV4MPEG2")
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=data_addr)
     if not _slice_equals(ptr, 0, 10, "YUV4MPEG2 "):
         raise Error("Invalid YUV4MPEG2 magic header")
 
@@ -267,7 +267,7 @@ def _copy_plane_rows(
     height: Int,
 ):
     var dst = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=dst_addr)
-    var src = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=src_addr)
+    var src = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=src_addr)
     for y in range(height):
         var d_row = y * dst_stride
         var s_row = y * src_stride

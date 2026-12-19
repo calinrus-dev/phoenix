@@ -169,7 +169,7 @@ struct Mp4Demuxer(Movable):
 
     def _walk_boxes(
         mut self,
-        ptr: Pointer[UInt8, ImmutAnyOrigin],
+        ptr: Pointer[UInt8, ImmAnyOrigin],
         start: Int,
         end: Int,
         depth: Int,
@@ -251,7 +251,7 @@ struct Mp4Demuxer(Movable):
 
     def _parse_track_leaf(
         mut self,
-        ptr: Pointer[UInt8, ImmutAnyOrigin],
+        ptr: Pointer[UInt8, ImmAnyOrigin],
         kind: String,
         body: Int,
         body_end: Int,
@@ -483,7 +483,7 @@ struct Mp4Demuxer(Movable):
 
     def _parse_moof(
         mut self,
-        ptr: Pointer[UInt8, ImmutAnyOrigin],
+        ptr: Pointer[UInt8, ImmAnyOrigin],
         start: Int,
         end: Int,
         moof_pos: Int64,
@@ -501,7 +501,7 @@ struct Mp4Demuxer(Movable):
 
     def _parse_traf(
         mut self,
-        ptr: Pointer[UInt8, ImmutAnyOrigin],
+        ptr: Pointer[UInt8, ImmAnyOrigin],
         start: Int,
         end: Int,
         moof_pos: Int64,
@@ -648,7 +648,7 @@ struct Mp4Demuxer(Movable):
         var sz = Int(s.byte_size)
         var buf = BufferRef(sz, 64, False)
         var dst = buf.write_ptr()
-        var src = Pointer[UInt8, ImmutAnyOrigin](
+        var src = Pointer[UInt8, ImmAnyOrigin](
             unsafe_from_address=self.file.data_addr + Int(s.file_offset)
         )
         for i in range(sz):

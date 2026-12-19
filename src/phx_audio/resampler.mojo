@@ -173,7 +173,7 @@ struct PolyphaseResampler(Copyable, Movable, TrivialRegisterPassable):
         return Int(Float64(in_frames) / self.step) + 4
 
     @always_inline
-    def _push_frame(mut self, src: Pointer[Float32, ImmutAnyOrigin], frame_off: Int):
+    def _push_frame(mut self, src: Pointer[Float32, ImmAnyOrigin], frame_off: Int):
         var wp = self.ring_pos
         var hptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.history_addr)
         for ch in range(self.channels):
@@ -206,13 +206,13 @@ struct PolyphaseResampler(Copyable, Movable, TrivialRegisterPassable):
         var alpha = Float32(scaled - Float64(pi))
         var a_vec = SIMD[DType.float32, 8](alpha)
 
-        var tptr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.table_addr)
-        var dptr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.diff_addr)
+        var tptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.table_addr)
+        var dptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.diff_addr)
         var t_off = pi * RESAMP_TAPS
         var c0 = tptr.unsafe_offset(t_off).unsafe_load[width=8]() + a_vec * dptr.unsafe_offset(t_off).unsafe_load[width=8]()
         var c1 = tptr.unsafe_offset(t_off + 8).unsafe_load[width=8]() + a_vec * dptr.unsafe_offset(t_off + 8).unsafe_load[width=8]()
 
-        var hptr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.history_addr)
+        var hptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.history_addr)
         var rp = self.ring_pos
         for ch in range(self.channels):
             var base = ch * (2 * RESAMP_TAPS) + rp
@@ -235,7 +235,7 @@ struct PolyphaseResampler(Copyable, Movable, TrivialRegisterPassable):
             return Int(PHX_AUD_ERR_INVALID)
         if in_frames == 0:
             return 0
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_addr)
         var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_addr)
         var ch = self.channels
         var out_n = 0

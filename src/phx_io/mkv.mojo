@@ -47,7 +47,7 @@ comptime EBML_ID_BLOCK_DURATION: UInt32 = 0x9B
 comptime MKV_MAX_SAMPLES: Int = 10_000_000
 
 
-def _read_vint_id(ptr: Pointer[UInt8, ImmutAnyOrigin], pos: Int, end: Int) -> Tuple[UInt32, Int]:
+def _read_vint_id(ptr: Pointer[UInt8, ImmAnyOrigin], pos: Int, end: Int) -> Tuple[UInt32, Int]:
     """Reads an EBML Element ID (1..4 bytes, keeping marker bit). Returns (id, next_pos) or (0, -1)."""
     if pos >= end:
         return (0, -1)
@@ -68,7 +68,7 @@ def _read_vint_id(ptr: Pointer[UInt8, ImmutAnyOrigin], pos: Int, end: Int) -> Tu
 
 
 def _read_vint_size(
-    ptr: Pointer[UInt8, ImmutAnyOrigin], pos: Int, end: Int
+    ptr: Pointer[UInt8, ImmAnyOrigin], pos: Int, end: Int
 ) -> Tuple[Int64, Int, Bool]:
     """Reads an EBML VINT data size (1..8 bytes). Returns (size, next_pos, is_unknown)."""
     if pos >= end:
@@ -96,7 +96,7 @@ def _read_vint_size(
     return (Int64(val), pos + length, False)
 
 
-def _read_uint_be(ptr: Pointer[UInt8, ImmutAnyOrigin], pos: Int, length: Int) -> UInt64:
+def _read_uint_be(ptr: Pointer[UInt8, ImmAnyOrigin], pos: Int, length: Int) -> UInt64:
     var v: UInt64 = 0
     var n = length if length <= 8 else 8
     for i in range(n):
@@ -104,7 +104,7 @@ def _read_uint_be(ptr: Pointer[UInt8, ImmutAnyOrigin], pos: Int, length: Int) ->
     return v
 
 
-def _read_float_be(ptr: Pointer[UInt8, ImmutAnyOrigin], pos: Int, length: Int) -> Float64:
+def _read_float_be(ptr: Pointer[UInt8, ImmAnyOrigin], pos: Int, length: Int) -> Float64:
     if length == 4:
         var u = UInt32(_read_uint_be(ptr, pos, 4))
         return Float64(bitcast[DType.float32](u))
@@ -114,7 +114,7 @@ def _read_float_be(ptr: Pointer[UInt8, ImmutAnyOrigin], pos: Int, length: Int) -
     return 0.0
 
 
-def _read_ascii(ptr: Pointer[UInt8, ImmutAnyOrigin], pos: Int, length: Int) -> String:
+def _read_ascii(ptr: Pointer[UInt8, ImmAnyOrigin], pos: Int, length: Int) -> String:
     var out = String()
     for i in range(length):
         var b = ptr[unsafe_offset=pos + i]
@@ -245,7 +245,7 @@ struct MkvDemuxer(Movable):
                 self.tracks[ti].samples[si].object_id = oid
                 oid += 1
 
-    def _parse_ebml_header(mut self, ptr: Pointer[UInt8, ImmutAnyOrigin], start: Int, end: Int):
+    def _parse_ebml_header(mut self, ptr: Pointer[UInt8, ImmAnyOrigin], start: Int, end: Int):
         var pos = start
         while pos < end:
             var id_r = _read_vint_id(ptr, pos, end)
@@ -264,7 +264,7 @@ struct MkvDemuxer(Movable):
 
     def _parse_segment(
         mut self,
-        ptr: Pointer[UInt8, ImmutAnyOrigin],
+        ptr: Pointer[UInt8, ImmAnyOrigin],
         start: Int,
         end: Int,
         mut total_samples: Int,
@@ -291,7 +291,7 @@ struct MkvDemuxer(Movable):
                 self._parse_cluster(ptr, body, body_end, total_samples)
             pos = body_end
 
-    def _parse_info(mut self, ptr: Pointer[UInt8, ImmutAnyOrigin], start: Int, end: Int):
+    def _parse_info(mut self, ptr: Pointer[UInt8, ImmAnyOrigin], start: Int, end: Int):
         var pos = start
         while pos < end:
             var id_r = _read_vint_id(ptr, pos, end)
@@ -312,7 +312,7 @@ struct MkvDemuxer(Movable):
                 self.duration_ticks = _read_float_be(ptr, body, body_end - body)
             pos = body_end
 
-    def _parse_tracks(mut self, ptr: Pointer[UInt8, ImmutAnyOrigin], start: Int, end: Int):
+    def _parse_tracks(mut self, ptr: Pointer[UInt8, ImmAnyOrigin], start: Int, end: Int):
         var pos = start
         while pos < end:
             var id_r = _read_vint_id(ptr, pos, end)
@@ -333,7 +333,7 @@ struct MkvDemuxer(Movable):
             pos = body_end
 
     def _parse_track_entry(
-        self, ptr: Pointer[UInt8, ImmutAnyOrigin], start: Int, end: Int, mut trk: MkvTrack
+        self, ptr: Pointer[UInt8, ImmAnyOrigin], start: Int, end: Int, mut trk: MkvTrack
     ):
         var pos = start
         while pos < end:
@@ -400,7 +400,7 @@ struct MkvDemuxer(Movable):
 
     def _add_block(
         mut self,
-        ptr: Pointer[UInt8, ImmutAnyOrigin],
+        ptr: Pointer[UInt8, ImmAnyOrigin],
         body: Int,
         body_end: Int,
         cluster_ts: Int64,
@@ -433,7 +433,7 @@ struct MkvDemuxer(Movable):
 
     def _parse_cluster(
         mut self,
-        ptr: Pointer[UInt8, ImmutAnyOrigin],
+        ptr: Pointer[UInt8, ImmAnyOrigin],
         start: Int,
         end: Int,
         mut total_samples: Int,

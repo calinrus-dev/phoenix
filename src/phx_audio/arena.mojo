@@ -229,7 +229,7 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
             n = src.num_frames
         var ch_n = self.channels if self.channels < src.channels else src.channels
         for ch in range(ch_n):
-            var sp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src.ch_addrs[ch])
+            var sp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src.ch_addrs[ch])
             var dp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[ch])
             var i = 0
             while i + AUDIO_SIMD_W <= n:
@@ -247,7 +247,7 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         var ch_n = self.channels if self.channels < src.channels else src.channels
         var gv = SIMD[DType.float32, AUDIO_SIMD_W](gain)
         for ch in range(ch_n):
-            var sp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src.ch_addrs[ch])
+            var sp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src.ch_addrs[ch])
             var dp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[ch])
             var i = 0
             while i + AUDIO_SIMD_W <= n:
@@ -291,7 +291,7 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         if src_interleaved_addr == 0 or n <= 0:
             self.clear(n)
             return
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_interleaved_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_interleaved_addr)
         var ch_n = self.channels
         if ch_n == 2:
             var dl = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[0])
@@ -312,8 +312,8 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_interleaved_addr)
         var ch_n = self.channels
         if ch_n == 2:
-            var sl = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.ch_addrs[0])
-            var sr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.ch_addrs[1])
+            var sl = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.ch_addrs[0])
+            var sr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.ch_addrs[1])
             for i in range(n):
                 dst[unsafe_offset=i * 2] = sl[unsafe_offset=i]
                 dst[unsafe_offset=i * 2 + 1] = sr[unsafe_offset=i]
@@ -321,5 +321,5 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         for i in range(n):
             var base = i * ch_n
             for ch in range(ch_n):
-                var sp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.ch_addrs[ch])
+                var sp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.ch_addrs[ch])
                 dst[unsafe_offset=base + ch] = sp[unsafe_offset=i]

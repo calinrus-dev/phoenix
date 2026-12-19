@@ -212,12 +212,12 @@ struct Fdtd2DSolver(Copyable, Movable, TrivialRegisterPassable):
         """Advances 2D wavefield by 1 sample using W=8 SIMD interior stencil + impedance boundaries."""
         var nx = self.nx
         var ny = self.ny
-        var prev = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.p_prev_addr)
-        var curr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.p_curr_addr)
+        var prev = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.p_prev_addr)
+        var curr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.p_curr_addr)
         var nxt = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.p_next_addr)
-        var sig = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.sigma_addr)
-        var solid = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=self.solid_addr)
-        var absorb = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.absorb_addr)
+        var sig = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.sigma_addr)
+        var solid = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=self.solid_addr)
+        var absorb = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.absorb_addr)
 
         var l2 = self.lambda_sq
         var l2_v = SIMD[DType.float32, AUDIO_SIMD_W](l2)
@@ -332,13 +332,13 @@ struct Fdtd2DSolver(Copyable, Movable, TrivialRegisterPassable):
     def sample_pressure(self, rx: Int, ry: Int) -> Float32:
         if rx < 0 or rx >= self.nx or ry < 0 or ry >= self.ny or self.p_curr_addr == 0:
             return Float32(0.0)
-        var curr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.p_curr_addr)
+        var curr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.p_curr_addr)
         return curr[unsafe_offset=ry * self.nx + rx]
 
     def total_field_energy(self) -> Float64:
         if self.p_curr_addr == 0:
             return 0.0
-        var curr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.p_curr_addr)
+        var curr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.p_curr_addr)
         var n = self.nx * self.ny
         var sum: Float64 = 0.0
         for i in range(n):

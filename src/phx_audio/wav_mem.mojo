@@ -13,12 +13,12 @@ comptime WAV_HEADER_SIZE: Int = 44
 
 
 @always_inline
-def _rd_u16_le(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt16:
+def _rd_u16_le(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt16:
     return UInt16(ptr[unsafe_offset=off]) | (UInt16(ptr[unsafe_offset=off + 1]) << 8)
 
 
 @always_inline
-def _rd_u32_le(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
+def _rd_u32_le(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt32:
     return (
         UInt32(ptr[unsafe_offset=off])
         | (UInt32(ptr[unsafe_offset=off + 1]) << 8)
@@ -29,7 +29,7 @@ def _rd_u32_le(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
 
 @always_inline
 def _match_tag(
-    ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int, a: UInt8, b: UInt8, c: UInt8, d: UInt8
+    ptr: Pointer[UInt8, ImmAnyOrigin], off: Int, a: UInt8, b: UInt8, c: UInt8, d: UInt8
 ) -> Bool:
     return (
         ptr[unsafe_offset=off] == a
@@ -83,7 +83,7 @@ def parse_wav_memory(data_addr: Int, size: Int) -> WavHeader:
     """Parses a RIFF/WAVE PCM16 or IEEE Float32 buffer strictly in memory (zero OS I/O, zero raises)."""
     if data_addr == 0 or size < WAV_HEADER_SIZE:
         return WavHeader.error(PHX_AUD_ERR_FORMAT)
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=data_addr)
     if not _match_tag(ptr, 0, 0x52, 0x49, 0x46, 0x46) or not _match_tag(ptr, 8, 0x57, 0x41, 0x56, 0x45):
         return WavHeader.error(PHX_AUD_ERR_FORMAT)
 
@@ -170,7 +170,7 @@ def decode_wav_memory_to_f32(
     var pcm_addr = wav_addr + hdr.data_offset
 
     if hdr.audio_format == WAV_FORMAT_F32:
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=pcm_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=pcm_addr)
         var i = 0
         while i + 8 <= total_samples:
             dst.unsafe_offset(i).unsafe_store(src.unsafe_offset(i).unsafe_load[width=8]())
@@ -179,7 +179,7 @@ def decode_wav_memory_to_f32(
             dst[unsafe_offset=i] = src[unsafe_offset=i]
             i += 1
     else:
-        var src16 = Pointer[Int16, ImmutAnyOrigin](unsafe_from_address=pcm_addr)
+        var src16 = Pointer[Int16, ImmAnyOrigin](unsafe_from_address=pcm_addr)
         comptime INV_32768 = Float32(1.0 / 32768.0)
         var i = 0
         while i + 8 <= total_samples:
@@ -267,7 +267,7 @@ def encode_wav_f32_to_memory(
     )
     if hrc < 0:
         return hrc
-    var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_f32_addr)
+    var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_f32_addr)
     var payload_addr = dst_addr + WAV_HEADER_SIZE
 
     if bits_per_sample == 32:

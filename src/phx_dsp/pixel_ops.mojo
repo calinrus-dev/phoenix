@@ -38,8 +38,8 @@ def _pow_gamma_simd[W: Int](
 
 @always_inline
 def upsample_chroma_row_mpeg2(
-    c_cur: Pointer[UInt8, ImmutAnyOrigin],
-    c_nbr: Pointer[UInt8, ImmutAnyOrigin],
+    c_cur: Pointer[UInt8, ImmAnyOrigin],
+    c_nbr: Pointer[UInt8, ImmAnyOrigin],
     uv_w: Int,
     out_row: Pointer[UInt8, MutUntrackedOrigin],
     width: Int,
@@ -72,11 +72,11 @@ def upsample_chroma_row_mpeg2(
 
 @always_inline
 def decode_grade_row_f32(
-    y_row: Pointer[UInt8, ImmutAnyOrigin],
-    u_cur: Pointer[UInt8, ImmutAnyOrigin],
-    u_nbr: Pointer[UInt8, ImmutAnyOrigin],
-    v_cur: Pointer[UInt8, ImmutAnyOrigin],
-    v_nbr: Pointer[UInt8, ImmutAnyOrigin],
+    y_row: Pointer[UInt8, ImmAnyOrigin],
+    u_cur: Pointer[UInt8, ImmAnyOrigin],
+    u_nbr: Pointer[UInt8, ImmAnyOrigin],
+    v_cur: Pointer[UInt8, ImmAnyOrigin],
+    v_nbr: Pointer[UInt8, ImmAnyOrigin],
     u_up: Pointer[UInt8, MutUntrackedOrigin],
     v_up: Pointer[UInt8, MutUntrackedOrigin],
     r_out: Pointer[Float32, MutUntrackedOrigin],
@@ -95,8 +95,8 @@ def decode_grade_row_f32(
     upsample_chroma_row_mpeg2(u_cur, u_nbr, uv_w, u_up, width)
     upsample_chroma_row_mpeg2(v_cur, v_nbr, uv_w, v_up, width)
 
-    var u_ro = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(u_up))
-    var v_ro = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(v_up))
+    var u_ro = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(u_up))
+    var v_ro = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(v_up))
 
     comptime INV255 = Float32(1.0 / 255.0)
     var ys = sc.y_scale * INV255
@@ -168,22 +168,22 @@ def decode_grade_row_f32(
 
 @always_inline
 def h_resample_row_f32_blocked(
-    src_r: Pointer[Float32, ImmutAnyOrigin],
-    src_g: Pointer[Float32, ImmutAnyOrigin],
-    src_b: Pointer[Float32, ImmutAnyOrigin],
+    src_r: Pointer[Float32, ImmAnyOrigin],
+    src_g: Pointer[Float32, ImmAnyOrigin],
+    src_b: Pointer[Float32, ImmAnyOrigin],
     dst_r: Pointer[Float32, MutUntrackedOrigin],
     dst_g: Pointer[Float32, MutUntrackedOrigin],
     dst_b: Pointer[Float32, MutUntrackedOrigin],
     dst_w: Int,
     num_blocks: Int,
-    blk_starts: Pointer[Int32, ImmutAnyOrigin],
-    blk_spans: Pointer[Int32, ImmutAnyOrigin],
-    blk_offsets: Pointer[Int32, ImmutAnyOrigin],
-    blk_weights: Pointer[Float32, ImmutAnyOrigin],
+    blk_starts: Pointer[Int32, ImmAnyOrigin],
+    blk_spans: Pointer[Int32, ImmAnyOrigin],
+    blk_offsets: Pointer[Int32, ImmAnyOrigin],
+    blk_weights: Pointer[Float32, ImmAnyOrigin],
     max_taps: Int,
-    starts: Pointer[Int32, ImmutAnyOrigin],
-    counts: Pointer[Int32, ImmutAnyOrigin],
-    weights: Pointer[Float32, ImmutAnyOrigin],
+    starts: Pointer[Int32, ImmAnyOrigin],
+    counts: Pointer[Int32, ImmAnyOrigin],
+    weights: Pointer[Float32, ImmAnyOrigin],
 ):
     """Zero-shuffle AVX2 horizontal FIR computing 8 RGB output pixels simultaneously."""
     for b in range(num_blocks):
@@ -237,17 +237,17 @@ def h_resample_row_f32_blocked(
 
 @always_inline
 def h_resample_row_f32(
-    src_r: Pointer[Float32, ImmutAnyOrigin],
-    src_g: Pointer[Float32, ImmutAnyOrigin],
-    src_b: Pointer[Float32, ImmutAnyOrigin],
+    src_r: Pointer[Float32, ImmAnyOrigin],
+    src_g: Pointer[Float32, ImmAnyOrigin],
+    src_b: Pointer[Float32, ImmAnyOrigin],
     dst_r: Pointer[Float32, MutUntrackedOrigin],
     dst_g: Pointer[Float32, MutUntrackedOrigin],
     dst_b: Pointer[Float32, MutUntrackedOrigin],
     dst_w: Int,
     max_taps: Int,
-    starts: Pointer[Int32, ImmutAnyOrigin],
-    counts: Pointer[Int32, ImmutAnyOrigin],
-    weights: Pointer[Float32, ImmutAnyOrigin],
+    starts: Pointer[Int32, ImmAnyOrigin],
+    counts: Pointer[Int32, ImmAnyOrigin],
+    weights: Pointer[Float32, ImmAnyOrigin],
 ):
     """AVX2 8-wide SIMD horizontal separable FIR resampler over zero-padded weights."""
     _ = counts
@@ -329,12 +329,12 @@ def h_resample_row_f32(
 
 @always_inline
 def store_rgb_pair_to_yuv420p(
-    r0: Pointer[Float32, ImmutAnyOrigin],
-    g0: Pointer[Float32, ImmutAnyOrigin],
-    b0: Pointer[Float32, ImmutAnyOrigin],
-    r1: Pointer[Float32, ImmutAnyOrigin],
-    g1: Pointer[Float32, ImmutAnyOrigin],
-    b1: Pointer[Float32, ImmutAnyOrigin],
+    r0: Pointer[Float32, ImmAnyOrigin],
+    g0: Pointer[Float32, ImmAnyOrigin],
+    b0: Pointer[Float32, ImmAnyOrigin],
+    r1: Pointer[Float32, ImmAnyOrigin],
+    g1: Pointer[Float32, ImmAnyOrigin],
+    b1: Pointer[Float32, ImmAnyOrigin],
     y0_out: Pointer[UInt8, MutUntrackedOrigin],
     y1_out: Pointer[UInt8, MutUntrackedOrigin],
     u_out: Pointer[UInt8, MutUntrackedOrigin],
@@ -423,9 +423,9 @@ def store_rgb_pair_to_yuv420p(
 
 @always_inline
 def store_rgb_row_packed(
-    r: Pointer[Float32, ImmutAnyOrigin],
-    g: Pointer[Float32, ImmutAnyOrigin],
-    b: Pointer[Float32, ImmutAnyOrigin],
+    r: Pointer[Float32, ImmAnyOrigin],
+    g: Pointer[Float32, ImmAnyOrigin],
+    b: Pointer[Float32, ImmAnyOrigin],
     dst: Pointer[UInt8, MutUntrackedOrigin],
     width: Int,
     channels: Int,

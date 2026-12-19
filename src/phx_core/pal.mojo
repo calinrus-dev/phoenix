@@ -1,4 +1,5 @@
 """Single C11 FFI boundary (`phx_core.pal`) for Phoenix OS/Threads/GPU/Codecs/NVCodec."""
+from std.memory import OpaquePointer
 
 from std.benchmark import keep
 from std.ffi import external_call
@@ -36,24 +37,30 @@ comptime StageThreadFn = def(OpaquePointer[MutUntrackedOrigin]) thin abi("C") ->
 
 
 @always_inline
-def _optr(addr: Int) -> OpaquePointer[MutUntrackedOrigin]:
+def _optr(addr: Int) -> Optional[OpaquePointer[MutUntrackedOrigin]]:
+    if addr == 0:
+        return None
     return OpaquePointer[MutUntrackedOrigin](unsafe_from_address=addr)
 
 
 @always_inline
-def _u8_in(addr: Int) -> Pointer[UInt8, ImmutAnyOrigin]:
-    return Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=addr)
+def _u8_in(addr: Int) -> Optional[Pointer[UInt8, ImmAnyOrigin]]:
+    if addr == 0:
+        return None
+    return Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=addr)
 
 
 @always_inline
-def _u8_out(addr: Int) -> Pointer[UInt8, MutAnyOrigin]:
+def _u8_out(addr: Int) -> Optional[Pointer[UInt8, MutAnyOrigin]]:
+    if addr == 0:
+        return None
     return Pointer[UInt8, MutAnyOrigin](unsafe_from_address=addr)
 
 
 def _cstr_to_string(addr: Int, max_len: Int = 512) -> String:
     if addr == 0:
         return ""
-    var ptr = _u8_in(addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=addr)
     var out = String()
     for i in range(max_len):
         var b = ptr[unsafe_offset=i]
@@ -261,8 +268,9 @@ struct MappedFile(Movable):
             )
 
     @always_inline
-    def ptr(self) -> Pointer[UInt8, ImmutAnyOrigin]:
-        return _u8_in(self.data_addr)
+    def ptr(self) -> Pointer[UInt8, ImmAnyOrigin]:
+        # Empty 0-byte files have data_addr == 0; return aligned dangling address (never dereferenced when size == 0).
+        return Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=self.data_addr if self.data_addr != 0 else 64)
 
 
 def pal_file_write_all(path: String, data_addr: Int, size: Int) raises:
@@ -336,8 +344,8 @@ def pal_dlpack_export_plane(
     return external_call["stolas_dlpack_export_buffer", Int](
         _optr(buf_handle), UInt64(byte_offset), device_type, device_id,
         dtype_code, dtype_bits, ndim,
-        Pointer[Int64, ImmutAnyOrigin](unsafe_from_address=shape_addr),
-        Pointer[Int64, ImmutAnyOrigin](unsafe_from_address=strides_addr),
+        Pointer[Int64, ImmAnyOrigin](unsafe_from_address=shape_addr),
+        Pointer[Int64, ImmAnyOrigin](unsafe_from_address=strides_addr),
         flags,
     )
 
@@ -410,8 +418,8 @@ def pal_gpu_dlpack_export_plane(
 ) -> Int:
     return external_call["phx_gpu_dlpack_export_plane", Int](
         _optr(gpu_buf_handle), UInt64(byte_offset), dtype_code, dtype_bits, ndim,
-        Pointer[Int64, ImmutAnyOrigin](unsafe_from_address=shape_addr),
-        Pointer[Int64, ImmutAnyOrigin](unsafe_from_address=strides_addr),
+        Pointer[Int64, ImmAnyOrigin](unsafe_from_address=shape_addr),
+        Pointer[Int64, ImmAnyOrigin](unsafe_from_address=strides_addr),
         flags,
     )
 
@@ -423,7 +431,7 @@ def pal_gpu_exec_video_plan(
     dst_p2_dev: UInt64, dst_s2: Int32,
 ) -> Int32:
     return external_call["phx_gpu_exec_video_plan", Int32](
-        OpaquePointer[ImmutAnyOrigin](unsafe_from_address=plan_addr),
+        OpaquePointer[ImmAnyOrigin](unsafe_from_address=plan_addr),
         src_y_dev, src_y_stride, src_u_dev, src_u_stride, src_v_dev, src_v_stride,
         dst_p0_dev, dst_s0, dst_p1_dev, dst_s1, dst_p2_dev, dst_s2,
     )
@@ -434,7 +442,7 @@ def pal_gpu_exec_nv12_plan(
     dst_y_dev: UInt64, dst_uv_dev: UInt64, dst_pitch: Int32,
 ) -> Int32:
     return external_call["phx_gpu_exec_nv12_plan", Int32](
-        OpaquePointer[ImmutAnyOrigin](unsafe_from_address=plan_addr),
+        OpaquePointer[ImmAnyOrigin](unsafe_from_address=plan_addr),
         src_y_dev, src_uv_dev, src_pitch, dst_y_dev, dst_uv_dev, dst_pitch,
     )
 
@@ -565,7 +573,7 @@ def pal_opusenc_encode_f32(
     ctx: Int, pcm_addr: Int, frame_size: Int32, out_buf_addr: Int, max_out_bytes: Int32
 ) -> Int32:
     return external_call["phx_opusenc_encode_f32", Int32](
-        _optr(ctx), Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=pcm_addr),
+        _optr(ctx), Pointer[Float32, ImmAnyOrigin](unsafe_from_address=pcm_addr),
         frame_size, _u8_out(out_buf_addr), max_out_bytes,
     )
 
@@ -587,7 +595,7 @@ def pal_flac_encode_file(
     if cpath == 0:
         return PHX_CODEC_ERR
     var rc = external_call["phx_flac_encode_file", Int32](
-        _u8_in(cpath), Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=pcm_f32_addr),
+        _u8_in(cpath), Pointer[Float32, ImmAnyOrigin](unsafe_from_address=pcm_f32_addr),
         num_samples, sample_rate, channels, bits_per_sample, compression_level,
     )
     pal_free_aligned(cpath)

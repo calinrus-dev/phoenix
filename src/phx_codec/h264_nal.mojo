@@ -117,7 +117,7 @@ def avcc_sample_to_annexb(
     if prepend_params and len(param_sets) > 0:
         _append_slice(out, param_sets, 0, len(param_sets))
 
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=sample_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=sample_addr)
     var pos = 0
     while pos + nal_length_size <= sample_len:
         var nlen = 0
@@ -154,7 +154,7 @@ struct AnnexBConversion(Copyable, Movable):
         return self.avcc_sample^
 
 
-def _find_start_code(ptr: Pointer[UInt8, ImmutAnyOrigin], n: Int, start: Int) -> Tuple[Int, Int]:
+def _find_start_code(ptr: Pointer[UInt8, ImmAnyOrigin], n: Int, start: Int) -> Tuple[Int, Int]:
     """Returns (offset, start_code_len [3 or 4]) or (-1, 0)."""
     var i = start
     while i + 3 <= n:
@@ -172,7 +172,7 @@ def annexb_to_avcc(annexb_addr: Int, annexb_len: Int) -> AnnexBConversion:
     var res = AnnexBConversion()
     if annexb_len <= 0:
         return res^
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=annexb_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=annexb_addr)
     var first = _find_start_code(ptr, annexb_len, 0)
     var pos = first[0]
     var sc_len = first[1]
@@ -311,7 +311,7 @@ def annexb_to_hvcc(annexb_addr: Int, annexb_len: Int) -> HevcAnnexBConversion:
     var res = HevcAnnexBConversion()
     if annexb_len <= 0:
         return res^
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=annexb_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=annexb_addr)
     var first = _find_start_code(ptr, annexb_len, 0)
     var pos = first[0]
     var sc_len = first[1]

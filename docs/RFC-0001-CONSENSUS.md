@@ -17,9 +17,9 @@ This document records the key architectural trade-offs debated and resolved prio
   - Bake MoQ object framing directly into `Packet` (`group_id`, `object_id`, `KEYFRAME | DISCARDABLE`).
   - Implement strict per-plane **DLPack v1.0 (`DLManagedTensorVersioned`)** (`frame.plane_dlpack(i)`) with exact strides and refcount-releasing deleter.
 
-## 3. Standalone Mojo 1.2 Toolchain vs. `max` GPU Runtime
+## 3. Standalone Mojo 1.3 Toolchain vs. `max` GPU Runtime
 
-- **Empirical Finding:** Probing local `Mojo 1.2.0 (2016d0cd)` showed that standalone `mojo` (`std.mojoc`, ~43 MB) provides full CPU SIMD, `Atomic[T]`, `Pointer`, `Span`, and LLVM/MLIR codegen, while `gpu.host.DeviceContext` and `parallelize` live in the multi-gigabyte `max` package.
+- **Empirical Finding:** Probing local `Mojo 1.3.0 (2016d0cd)` showed that standalone `mojo` (`std.mojoc`, ~43 MB) provides full CPU SIMD, `Atomic[T]`, `Pointer`, `Span`, and LLVM/MLIR codegen, while `gpu.host.DeviceContext` and `parallelize` live in the multi-gigabyte `max` package.
 - **Consensus:** Keep default builds lightweight (`mojo >= 1.2`, `clang`, `lld`) backed by a strict ~250-line C11 PAL (`pal/phx_pal.c`) for persistent hybrid-core atomic strip scheduling and safe `mmap`/buffered I/O. Keep GPU execution cleanly specified under `MemoryDomain` contracts and an optional `[feature.gpu]` roadmap (`docs/GPU_ARCHITECTURE.md`) so host CPU pipelines never suffer PCIe round-trip regressions.
 
 ## 4. Compile-Time Fusion vs. Runtime CLI Pipelines

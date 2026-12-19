@@ -23,7 +23,7 @@ from phx_io import (
 )
 
 
-def _starts_with(ptr: Pointer[UInt8, ImmutAnyOrigin], size: Int, lit: String) -> Bool:
+def _starts_with(ptr: Pointer[UInt8, ImmAnyOrigin], size: Int, lit: String) -> Bool:
     var b = lit.as_bytes()
     if size < len(b):
         return False
@@ -33,7 +33,7 @@ def _starts_with(ptr: Pointer[UInt8, ImmutAnyOrigin], size: Int, lit: String) ->
     return True
 
 
-def _detect_magic(ptr: Pointer[UInt8, ImmutAnyOrigin], size: Int) -> String:
+def _detect_magic(ptr: Pointer[UInt8, ImmAnyOrigin], size: Int) -> String:
     if _starts_with(ptr, size, "YUV4MPEG2 "):
         return "y4m"
     if size >= 4 and ptr[unsafe_offset=0] == 0x1A and ptr[unsafe_offset=1] == 0x45 and ptr[unsafe_offset=2] == 0xDF and ptr[unsafe_offset=3] == 0xA3:

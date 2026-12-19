@@ -113,7 +113,7 @@ struct FoaBus(Copyable, Movable, TrivialRegisterPassable):
         var gz = Float32(nz * gain)
         var gx = Float32(nx * gain)
 
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=mono_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=mono_addr)
         var pw = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(0))
         var py = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(1))
         var pz = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(2))
@@ -184,7 +184,7 @@ struct FoaBus(Copyable, Movable, TrivialRegisterPassable):
         """Computes total 4-channel Ambisonics energy `sum(W^2 + Y^2 + Z^2 + X^2)`."""
         var e: Float64 = 0.0
         for ch in range(AMBI_CH):
-            var p = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.block.channel_addr(ch))
+            var p = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.block.channel_addr(ch))
             for i in range(num_frames):
                 var v = Float64(p[unsafe_offset=i])
                 e += v * v
@@ -243,7 +243,7 @@ struct FoaBinauralDecoder(Copyable, Movable, TrivialRegisterPassable):
 
     @always_inline
     def _read_frac(self, spk: Int, d_samples: Float64) -> Float64:
-        var buf = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.itd_buf_addr)
+        var buf = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.itd_buf_addr)
         var base = spk * self.itd_cap
         var di = Int(d_samples)
         var frac = d_samples - Float64(di)
@@ -261,10 +261,10 @@ struct FoaBinauralDecoder(Copyable, Movable, TrivialRegisterPassable):
         """Decodes FOA (ACN/SN3D) to Binaural HRTF (L/R) via 4 virtual speakers + ITD + head-shadow ILD."""
         if self.itd_buf_addr == 0 or num_frames <= 0:
             return
-        var pw = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=foa.block.channel_addr(0))
-        var py = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=foa.block.channel_addr(1))
-        var pz = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=foa.block.channel_addr(2))
-        var px = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=foa.block.channel_addr(3))
+        var pw = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(0))
+        var py = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(1))
+        var pz = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(2))
+        var px = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(3))
         var ol = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_l_addr)
         var orp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_r_addr)
         var buf = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.itd_buf_addr)
@@ -322,9 +322,9 @@ struct FoaBinauralDecoder(Copyable, Movable, TrivialRegisterPassable):
         ref foa: FoaBus, out_l_addr: Int, out_r_addr: Int, num_frames: Int
     ):
         """Energy-preserving virtual cardioid stereo fallback (`L = 0.5*(W + Y)`, `R = 0.5*(W - Y)`)."""
-        var pw = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=foa.block.channel_addr(0))
-        var py = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=foa.block.channel_addr(1))
-        var px = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=foa.block.channel_addr(3))
+        var pw = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(0))
+        var py = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(1))
+        var px = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(3))
         var ol = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_l_addr)
         var orp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_r_addr)
         comptime C_W = Float32(0.70710678)
@@ -441,7 +441,7 @@ struct SpatialAcousticProcessor(Copyable, Movable):
         self.direct_occ.set_distance_occlusion(distance_m, eff_occ, snap=False)
         self.fdn.set_rt60(Float64(probe.rt60_low), Float64(probe.rt60_mid), Float64(probe.rt60_high))
 
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=mono_src_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=mono_src_addr)
         var smono = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.scratch_mono_addr)
         var er_buf = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.er_buf_addr)
         var sr_ms = Float64(self.sample_rate) * 0.001

@@ -414,8 +414,8 @@ struct AudioEngine(Copyable, Movable):
         var l_addr = self.buses[0].block.channel_addr(0)
         var r_addr = self.buses[0].block.channel_addr(1)
         self.lufs_meter.feed_planar_stereo(l_addr, r_addr, frames)
-        var lp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=l_addr)
-        var rp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=r_addr)
+        var lp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=l_addr)
+        var rp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=r_addr)
         var pk_l: Float32 = 0.0
         var pk_r: Float32 = 0.0
         var sq_l: Float64 = 0.0

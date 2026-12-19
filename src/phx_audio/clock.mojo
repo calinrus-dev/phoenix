@@ -142,7 +142,7 @@ struct EventBlockBuffer(Copyable, Movable, TrivialRegisterPassable):
 
     @always_inline
     def get(self, idx: Int) -> AudioEvent:
-        var p = Pointer[AudioEvent, ImmutAnyOrigin](unsafe_from_address=self.events_addr)
+        var p = Pointer[AudioEvent, ImmAnyOrigin](unsafe_from_address=self.events_addr)
         return p[unsafe_offset=idx]
 
 

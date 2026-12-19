@@ -70,7 +70,7 @@ struct ConstantPowerPanner(Copyable, Movable, TrivialRegisterPassable):
     ):
         if mono_src_addr == 0 or stereo_dst_addr == 0 or num_frames <= 0:
             return
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=mono_src_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=mono_src_addr)
         var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=stereo_dst_addr)
         var c = self.smooth_coeff
         var one_minus_c = 1.0 - c
