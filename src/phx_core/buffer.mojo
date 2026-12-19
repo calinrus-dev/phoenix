@@ -21,7 +21,7 @@ def copy_bytes(dst_addr: Int, src_addr: Int, count: Int):
     if count <= 0:
         return
     var dst = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=dst_addr)
-    var src = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=src_addr)
+    var src = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=src_addr)
     var i = 0
     while i + 32 <= count:
         var v = src.unsafe_offset(i).unsafe_load[width=32]()
@@ -77,8 +77,8 @@ struct BufferRef(Copyable, Movable):
         return pal_buf_data(self.handle)
 
     @always_inline
-    def read_ptr(self) -> Pointer[UInt8, ImmutAnyOrigin]:
-        return Pointer[UInt8, ImmutAnyOrigin](
+    def read_ptr(self) -> Pointer[UInt8, ImmAnyOrigin]:
+        return Pointer[UInt8, ImmAnyOrigin](
             unsafe_from_address=pal_buf_data(self.handle)
         )
 

@@ -9,7 +9,7 @@ comptime MAX_PNG_BYTES: Int = 268435456  # 256 MiB OOM guard
 
 
 @always_inline
-def _rd_u32_be(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
+def _rd_u32_be(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt32:
     return (
         (UInt32(ptr[unsafe_offset=off]) << 24)
         | (UInt32(ptr[unsafe_offset=off + 1]) << 16)
@@ -19,7 +19,7 @@ def _rd_u32_be(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
 
 
 def _crc32_ieee(data_addr: Int, byte_len: Int, init: UInt32 = 0) -> UInt32:
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=data_addr)
     var crc = init ^ 0xFFFFFFFF
     for i in range(byte_len):
         crc ^= UInt32(ptr[unsafe_offset=i])
@@ -32,7 +32,7 @@ def _crc32_ieee(data_addr: Int, byte_len: Int, init: UInt32 = 0) -> UInt32:
 
 
 def _adler32(data_addr: Int, byte_len: Int) -> UInt32:
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=data_addr)
     var s1: UInt32 = 1
     var s2: UInt32 = 0
     for i in range(byte_len):
@@ -60,7 +60,7 @@ struct _DeflateReader(Movable):
 
     @always_inline
     def ensure_bits(mut self, n: Int) raises:
-        var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=self.addr)
+        var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=self.addr)
         while self.bit_cnt < n:
             if self.byte_pos >= self.size:
                 raise Error("Unexpected EOF inside DEFLATE stream")
@@ -154,7 +154,7 @@ def _inflate_zlib(src_addr: Int, src_len: Int, expected_out: Int) raises -> List
     """Decompresses an RFC 1950 zlib stream (DEFLATE stored, fixed & dynamic Huffman)."""
     if src_len < 6:
         raise Error("Truncated zlib stream in PNG IDAT")
-    var p = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=src_addr)
+    var p = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=src_addr)
     var cmf = Int(p[unsafe_offset=0])
     var flg = Int(p[unsafe_offset=1])
     if (cmf & 0x0F) != 8 or ((cmf * 256 + flg) % 31) != 0:
@@ -315,7 +315,7 @@ def decode_png_rgba8_mem(data_addr: Int, size: Int) raises -> PngImage:
     """Decodes an 8-bit PNG (Gray, RGB, GrayA, or RGBA) from memory into RGBA8."""
     if size < 33:
         raise Error("File too small to be a valid PNG")
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=data_addr)
     var sig: List[UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
     for i in range(8):
         if ptr[unsafe_offset=i] != sig[i]:
@@ -448,7 +448,7 @@ def _append_png_chunk(mut bw: BitWriter, tag: String, payload_addr: Int, payload
         bw.write_u8(tag_bytes[i])
     if payload_len > 0:
         copy_bytes(Int(crc_buf.unsafe_ptr()) + 4, payload_addr, payload_len)
-        var p = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=payload_addr)
+        var p = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=payload_addr)
         for i in range(payload_len):
             bw.write_u8(p[unsafe_offset=i])
     var crc = _crc32_ieee(Int(crc_buf.unsafe_ptr()), len(crc_buf))

@@ -1,4 +1,5 @@
 """SIMD AVX2 & GPU raw pixel ingest converters (RGBA8 / BGRA8 / RGB24 / NV12 -> YUV420p / NV12)."""
+from std.memory import OpaquePointer
 
 from std.benchmark import keep
 from phx_core import (
@@ -55,7 +56,7 @@ def _phx_raw_rgb_to_yuv420_strip(
 ) abi("C"):
     _ = worker_id
     var ctx = raw_ctx.unsafe_bitcast[_RawRgbJobCtx]()[unsafe_offset=0]
-    var src = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=ctx.src_addr)
+    var src = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=ctx.src_addr)
     var dst_y = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=ctx.dst_y_addr)
     var dst_u = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=ctx.dst_u_addr)
     var dst_v = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=ctx.dst_v_addr)
@@ -185,7 +186,7 @@ def nv12_to_yuv420p(
     for row in range(height):
         copy_bytes(dy + row * dst.p0.stride, nv12_addr + row * width, width)
 
-    var src_uv = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=nv12_addr + width * height)
+    var src_uv = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=nv12_addr + width * height)
     var du = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=dst.plane_addr(1))
     var dv = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=dst.plane_addr(2))
     var cw = width // 2

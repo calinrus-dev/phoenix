@@ -13,12 +13,14 @@ comptime PHX_AUDIO_BACKEND_AAUDIO: UInt32 = 6
 
 
 @always_inline
-def _optr(addr: Int) -> Pointer[NoneType, MutUntrackedOrigin]:
+def _optr(addr: Int) -> Optional[Pointer[NoneType, MutUntrackedOrigin]]:
+    if addr == 0:
+        return None
     return Pointer[NoneType, MutUntrackedOrigin](unsafe_from_address=addr)
 
 
 def _read_cstr(base_addr: Int, offset: Int, max_len: Int) -> String:
-    var p = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=base_addr + offset)
+    var p = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=base_addr + offset)
     var out = String("")
     for i in range(max_len):
         var b = p[unsafe_offset=i]
@@ -94,7 +96,7 @@ def pal_audio_probe_devices() -> AudioDeviceProbeResult:
         keep(buf)
         return res^
 
-    var u32p = Pointer[UInt32, ImmutAnyOrigin](unsafe_from_address=base)
+    var u32p = Pointer[UInt32, ImmAnyOrigin](unsafe_from_address=base)
     res.pipewire_available = u32p[unsafe_offset=0] != 0
     res.alsa_available = u32p[unsafe_offset=1] != 0
     res.wasapi_available = u32p[unsafe_offset=2] != 0
@@ -105,7 +107,7 @@ def pal_audio_probe_devices() -> AudioDeviceProbeResult:
 
     for i in range(dev_cnt):
         var off = 64 + i * DEV_STRIDE
-        var du = Pointer[UInt32, ImmutAnyOrigin](unsafe_from_address=base + off)
+        var du = Pointer[UInt32, ImmAnyOrigin](unsafe_from_address=base + off)
         var bid = du[unsafe_offset=0]
         if bid == PHX_AUDIO_BACKEND_COREAUDIO:
             res.coreaudio_available = True

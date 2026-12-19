@@ -75,7 +75,7 @@ def measure_true_peak_dbtp(src_addr: Int, num_frames: Int, channels: Int) -> Flo
 
     var bank = _build_4x_polyphase_bank_inline()
     var hist = StaticTuple[Float32, TP_MAX_CH * TP_PHASE_TAPS](fill=Float32(0.0))
-    var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_addr)
+    var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_addr)
     var max_abs: Float32 = 0.0
     var pad = TP_PHASE_TAPS // 2
 
@@ -241,7 +241,7 @@ struct TruePeakLimiter(Copyable, Movable, TrivialRegisterPassable):
     ) -> Float64:
         var ch = self.channels
         var dlen = self.delay_frames
-        var bptr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.bank_addr)
+        var bptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.bank_addr)
         var hptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.os_hist_addr)
         var aptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.delay_audio_addr)
         var tptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.delay_tp_addr)
@@ -334,7 +334,7 @@ struct TruePeakLimiter(Copyable, Movable, TrivialRegisterPassable):
         """Processes interleaved Float32 audio in-place or out-of-place; returns min gain applied."""
         if not self.is_initialized() or num_frames <= 0 or src_addr == 0 or dst_addr == 0:
             return 1.0
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_addr)
         var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_addr)
         var ch = self.channels
         var min_gain: Float64 = 1.0
@@ -365,7 +365,7 @@ struct TruePeakLimiter(Copyable, Movable, TrivialRegisterPassable):
 
         for i in range(n):
             for c in range(ch):
-                var p = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=block.ch_addrs[c])
+                var p = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=block.ch_addrs[c])
                 in_s[c] = p[unsafe_offset=i]
             var g = self._step_frame(in_s, out_s)
             if g < min_gain:

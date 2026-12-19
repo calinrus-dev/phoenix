@@ -153,7 +153,7 @@ struct VoiceSlot(Copyable, Movable, TrivialRegisterPassable):
             elif i >= n:
                 i = n - 1
         var ch = self.clip.channels
-        var ptr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.clip.pcm_addr)
+        var ptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.clip.pcm_addr)
         out_l = Float64(ptr[unsafe_offset=i * ch])
         out_r = Float64(ptr[unsafe_offset=i * ch + 1]) if ch >= 2 else out_l
 

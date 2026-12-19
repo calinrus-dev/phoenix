@@ -207,7 +207,7 @@ def parse_obu_packet(data_addr: Int, byte_len: Int) raises -> ObuPacketSummary:
     """Parses all OBUs inside an AV1/AV2 temporal unit with strict bounds checking."""
     if byte_len <= 0:
         raise Error("Empty OBU packet")
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=data_addr)
     var summary = ObuPacketSummary()
     var pos: Int = 0
 
@@ -296,7 +296,7 @@ def build_av1c_payload(
     bw.write_u8(flags)
     bw.write_u8(0x00)  # initial_presentation_delay_present=0
     if seq.raw_obu_len > 0 and pkt_data_addr != 0:
-        var ptr = Pointer[UInt8, ImmutAnyOrigin](
+        var ptr = Pointer[UInt8, ImmAnyOrigin](
             unsafe_from_address=pkt_data_addr + seq.raw_obu_offset
         )
         for i in range(seq.raw_obu_len):

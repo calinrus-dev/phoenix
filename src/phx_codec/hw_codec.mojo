@@ -89,7 +89,7 @@ struct NvDecoder(Movable):
             raise Error("NVDEC map VRAM frame failed: " + pal_nvcodec_last_error())
         var y_dev = UInt64(slots[0])
         var uv_dev = UInt64(slots[1])
-        var p32 = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=Int(slots.unsafe_ptr()))
+        var p32 = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=Int(slots.unsafe_ptr()))
         var pitch = Int(p32[unsafe_offset=4])
         var w = Int(p32[unsafe_offset=5])
         var h = Int(p32[unsafe_offset=6])
@@ -169,7 +169,7 @@ struct NvEncoder(Movable):
 
     def _unpack_pkt(mut self, ref slots: List[Int64]) raises -> Packet:
         var data_addr = Int(slots[0])
-        var p32 = Pointer[UInt32, ImmutAnyOrigin](unsafe_from_address=Int(slots.unsafe_ptr()))
+        var p32 = Pointer[UInt32, ImmAnyOrigin](unsafe_from_address=Int(slots.unsafe_ptr()))
         var sz = Int(p32[unsafe_offset=2])
         var pts = slots[2]
         var dts = slots[3]

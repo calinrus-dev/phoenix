@@ -236,8 +236,8 @@ def test_gpu_fused_accuracy_and_dlpack() raises -> String:
     assert_true(dlp.is_valid())
     dlp.release()
 
-    var p_cpu = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_cpu.plane_addr(0))
-    var p_gpu = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_gpu.plane_addr(0))
+    var p_cpu = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=dst_cpu.plane_addr(0))
+    var p_gpu = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=dst_gpu.plane_addr(0))
     var abs_sum: Int = 0
     for y in range(dh):
         for x in range(dw * 3):
@@ -265,8 +265,8 @@ def test_gpu_fused_accuracy_and_dlpack() raises -> String:
         VideoFormat.yuv420p_bt709(), sw, sh, VideoFormat.yuv420p_bt709(), dw, dh
     )
     runner_yuv.process_frame(plan_yuv, src, dst_yuv_gpu)
-    var yc = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_yuv_cpu.plane_addr(0))
-    var yg = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_yuv_gpu.plane_addr(0))
+    var yc = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=dst_yuv_cpu.plane_addr(0))
+    var yg = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=dst_yuv_gpu.plane_addr(0))
     var y_sum: Int = 0
     for y in range(dh):
         for x in range(dw):
@@ -281,8 +281,8 @@ def test_gpu_fused_accuracy_and_dlpack() raises -> String:
     if vinfo.available:
         var dst_vk = VideoFrame(VideoFormat.yuv420p_bt709(), dw, dh)
         execute_vk_video_plan_host(plan_yuv, src, dst_vk, 1)
-        var yv = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_vk.plane_addr(0))
-        var yc2 = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=dst_yuv_cpu.plane_addr(0))
+        var yv = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=dst_vk.plane_addr(0))
+        var yc2 = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=dst_yuv_cpu.plane_addr(0))
         var vk_sum: Int = 0
         for y in range(dh):
             for x in range(dw):
@@ -324,11 +324,11 @@ def test_mipgen_linear_energy_and_normal_renorm() raises:
     assert_almost_equal(mc_1t.base_mean_linear, 0.5, atol=0.005)
     assert_almost_equal(mc_1t.tail_mean_linear, 0.5, atol=0.015)
     # 1x1 tail sRGB pixel must be ~188 (not 128!)
-    var p1 = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=mc_1t.levels[6].data_addr())
+    var p1 = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=mc_1t.levels[6].data_addr())
     assert_true(Int(p1[unsafe_offset=0]) >= 184 and Int(p1[unsafe_offset=0]) <= 192)
     # 1T vs MT bit-exact determinism across mip1 (32x32)
-    var m1_a = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=mc_1t.levels[1].data_addr())
-    var m1_b = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=mc_mt.levels[1].data_addr())
+    var m1_a = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=mc_1t.levels[1].data_addr())
+    var m1_b = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=mc_mt.levels[1].data_addr())
     for i in range(32 * 32 * 4):
         assert_equal(Int(m1_a[unsafe_offset=i]), Int(m1_b[unsafe_offset=i]))
     keep(mc_1t)
@@ -351,7 +351,7 @@ def test_mipgen_linear_energy_and_normal_renorm() raises:
     )
     keep(nrm)
     assert_true(nm_chain.max_normal_len_err < 0.025)
-    var tail_n = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=nm_chain.levels[6].data_addr())
+    var tail_n = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=nm_chain.levels[6].data_addr())
     assert_true(Int(tail_n[unsafe_offset=0]) >= 125 and Int(tail_n[unsafe_offset=0]) <= 130)
     assert_true(Int(tail_n[unsafe_offset=2]) >= 253)  # Z renormalized back to +1.0 (255)!
     keep(nm_chain)

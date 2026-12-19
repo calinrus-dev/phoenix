@@ -286,7 +286,7 @@ def _compute_gated_lufs_ptr(block_ms_addr: Int, n: Int) -> Float64:
     """Computes ITU-R BS.1770-4 gated integrated loudness in-place over 100 ms sub-blocks (zero heap)."""
     if n <= 0 or block_ms_addr == 0:
         return -120.0
-    var bptr = Pointer[Float64, ImmutAnyOrigin](unsafe_from_address=block_ms_addr)
+    var bptr = Pointer[Float64, ImmAnyOrigin](unsafe_from_address=block_ms_addr)
     if n < 4:
         var s: Float64 = 0.0
         for i in range(n):
@@ -350,7 +350,7 @@ def execute_fused_audio_f32(
     if num_frames == 0:
         return AudioMetrics(0.0, -120.0, -120.0, -120.0, 0, PHX_AUD_OK)
 
-    var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_addr)
+    var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_addr)
     var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_addr)
 
     var nbq = plan.num_biquads
@@ -551,8 +551,8 @@ struct RealtimeLoudnessMeter(Copyable, Movable, TrivialRegisterPassable):
         self.integrated_lufs = -120.0
 
     def feed_planar_stereo(mut self, left_addr: Int, right_addr: Int, num_frames: Int):
-        var lp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=left_addr)
-        var rp = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=right_addr)
+        var lp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=left_addr)
+        var rp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=right_addr)
         var k1 = self.k1
         var k2 = self.k2
         var z1_1 = self.kw1_z1

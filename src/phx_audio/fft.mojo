@@ -104,9 +104,9 @@ struct Radix2Fft(Copyable, Movable, TrivialRegisterPassable):
         var n = self.n
         var re = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=re_addr)
         var im = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=im_addr)
-        var br = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=self.bitrev_addr)
-        var tw_re = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.tw_re_addr)
-        var tw_im = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.tw_im_addr)
+        var br = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=self.bitrev_addr)
+        var tw_re = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.tw_re_addr)
+        var tw_im = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.tw_im_addr)
 
         # 1. In-place bit-reversal permutation
         for i in range(n):
@@ -225,7 +225,7 @@ struct Radix2Fft(Copyable, Movable, TrivialRegisterPassable):
         if not self.is_initialized() or real_in_addr == 0 or out_re_addr == 0 or out_im_addr == 0:
             return PHX_AUD_ERR_INVALID
         var n = self.n
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=real_in_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=real_in_addr)
         var re = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_re_addr)
         var im = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_im_addr)
         var i = 0
@@ -248,7 +248,7 @@ struct Radix2Fft(Copyable, Movable, TrivialRegisterPassable):
             return rc
         if out_real_addr != in_re_addr:
             var n = self.n
-            var re = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=in_re_addr)
+            var re = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=in_re_addr)
             var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_real_addr)
             var i = 0
             while i + AUDIO_SIMD_W <= n:

@@ -2,17 +2,17 @@
 
 
 @always_inline
-def rd_u16_le(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt16:
+def rd_u16_le(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt16:
     return UInt16(ptr[unsafe_offset=off]) | (UInt16(ptr[unsafe_offset=off + 1]) << 8)
 
 
 @always_inline
-def rd_u16_be(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt16:
+def rd_u16_be(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt16:
     return (UInt16(ptr[unsafe_offset=off]) << 8) | UInt16(ptr[unsafe_offset=off + 1])
 
 
 @always_inline
-def rd_u32_le(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
+def rd_u32_le(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt32:
     return (
         UInt32(ptr[unsafe_offset=off])
         | (UInt32(ptr[unsafe_offset=off + 1]) << 8)
@@ -22,7 +22,7 @@ def rd_u32_le(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
 
 
 @always_inline
-def rd_u32_be(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
+def rd_u32_be(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt32:
     return (
         (UInt32(ptr[unsafe_offset=off]) << 24)
         | (UInt32(ptr[unsafe_offset=off + 1]) << 16)
@@ -32,16 +32,16 @@ def rd_u32_be(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt32:
 
 
 @always_inline
-def rd_u64_le(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt64:
+def rd_u64_le(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt64:
     return UInt64(rd_u32_le(ptr, off)) | (UInt64(rd_u32_le(ptr, off + 4)) << 32)
 
 
 @always_inline
-def rd_u64_be(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> UInt64:
+def rd_u64_be(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> UInt64:
     return (UInt64(rd_u32_be(ptr, off)) << 32) | UInt64(rd_u32_be(ptr, off + 4))
 
 
-def rd_fourcc(ptr: Pointer[UInt8, ImmutAnyOrigin], off: Int) -> String:
+def rd_fourcc(ptr: Pointer[UInt8, ImmAnyOrigin], off: Int) -> String:
     var out = String()
     for i in range(4):
         var b = ptr[unsafe_offset=off + i]
@@ -89,7 +89,7 @@ struct BitReader(Copyable, Movable):
         if self.bit_pos + n > self.total_bits():
             raise Error("BitReader unexpected end of bitstream")
 
-        var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=self.data_addr)
+        var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=self.data_addr)
         var acc: UInt64 = 0
         var left = n
         while left > 0:
@@ -133,7 +133,7 @@ struct BitReader(Copyable, Movable):
     def read_leb128(mut self) raises -> UInt64:
         """Reads byte-aligned unsigned LEB128 integer (AV1/AV2 OBU & MoQ varint)."""
         self.align_byte()
-        var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=self.data_addr)
+        var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=self.data_addr)
         var value: UInt64 = 0
         for i in range(8):
             var off = self.byte_pos()

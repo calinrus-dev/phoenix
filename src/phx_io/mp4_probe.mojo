@@ -94,7 +94,7 @@ def _is_container_box(kind: String) -> Bool:
 
 
 def _parse_boxes_range(
-    ptr: Pointer[UInt8, ImmutAnyOrigin],
+    ptr: Pointer[UInt8, ImmAnyOrigin],
     start: Int,
     end: Int,
     depth: Int,
@@ -207,7 +207,7 @@ def _parse_boxes_range(
 
 
 def probe_mp4_buffer(data_addr: Int, size: Int) raises -> Mp4ProbeResult:
-    var ptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=data_addr)
+    var ptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=data_addr)
     var res = Mp4ProbeResult()
     _parse_boxes_range(ptr, 0, size, 0, res, -1)
     if len(res.boxes) == 0:

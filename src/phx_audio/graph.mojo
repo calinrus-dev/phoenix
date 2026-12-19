@@ -96,8 +96,8 @@ struct _FixedDelayLine(Copyable, Movable, TrivialRegisterPassable):
         gain: Float32,
         replace: Bool,
     ):
-        var sl = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_l_addr)
-        var sr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=src_r_addr)
+        var sl = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_l_addr)
+        var sr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_r_addr)
         var dl = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_l_addr)
         var dr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_r_addr)
         var d = self.delay_samples
@@ -291,7 +291,7 @@ struct AudioGraph(Copyable, Movable, TrivialRegisterPassable):
         self._plan_hdr_ptr(0)[] = PlanHeader(0, 0, 0, -1)
         self._plan_hdr_ptr(1)[] = PlanHeader(0, 0, 0, -1)
         var ap = Pointer[Atomic[Int32], MutUntrackedOrigin](unsafe_from_address=self.active_plan_addr)
-        ap[].store[ordering=Ordering.RELEASE](0)
+        ap[].store[ordering=Ordering.release](0)
         self.initialized = True
         return PHX_AUD_OK
 
@@ -421,7 +421,7 @@ struct AudioGraph(Copyable, Movable, TrivialRegisterPassable):
                 q_tail += 1
 
         var ap = Pointer[Atomic[Int32], MutUntrackedOrigin](unsafe_from_address=self.active_plan_addr)
-        var cur = Int(ap[].load[ordering=Ordering.RELAXED]())
+        var cur = Int(ap[].load[ordering=Ordering.relaxed]())
         var nxt = 1 - cur
         var topo = Pointer[Int32, MutUntrackedOrigin](
             unsafe_from_address=self.plan_topo_addr + nxt * MAX_DAG_NODES * 4
@@ -485,22 +485,22 @@ struct AudioGraph(Copyable, Movable, TrivialRegisterPassable):
             tot_lat = arrival[unsafe_offset=Int(out_node)] + self._node_ptr(Int(out_node))[].latency_samples
 
         self._plan_hdr_ptr(nxt)[] = PlanHeader(num_steps, Int32(self.num_edges), tot_lat, out_node)
-        ap[].store[ordering=Ordering.RELEASE](Int32(nxt))
+        ap[].store[ordering=Ordering.release](Int32(nxt))
         return PHX_AUD_OK
 
     def total_latency_samples(self) -> Int32:
         if not self.initialized:
             return 0
         var ap = Pointer[Atomic[Int32], MutUntrackedOrigin](unsafe_from_address=self.active_plan_addr)
-        var slot = Int(ap[].load[ordering=Ordering.ACQUIRE]())
+        var slot = Int(ap[].load[ordering=Ordering.acquire]())
         return self._plan_hdr_ptr(slot)[].total_latency_samples
 
     def edge_pdc_samples(self, edge_idx: Int) -> Int32:
         if not self.initialized or edge_idx < 0 or edge_idx >= MAX_DAG_EDGES:
             return 0
         var ap = Pointer[Atomic[Int32], MutUntrackedOrigin](unsafe_from_address=self.active_plan_addr)
-        var slot = Int(ap[].load[ordering=Ordering.ACQUIRE]())
-        var p = Pointer[Int32, ImmutAnyOrigin](
+        var slot = Int(ap[].load[ordering=Ordering.acquire]())
+        var p = Pointer[Int32, ImmAnyOrigin](
             unsafe_from_address=self.plan_pdc_addr + slot * MAX_DAG_EDGES * 4
         )
         return p[unsafe_offset=edge_idx]
@@ -517,11 +517,11 @@ struct AudioGraph(Copyable, Movable, TrivialRegisterPassable):
         if not self.initialized or num_frames <= 0 or num_frames > self.block_frames:
             return PHX_AUD_ERR_INVALID
         var ap = Pointer[Atomic[Int32], MutUntrackedOrigin](unsafe_from_address=self.active_plan_addr)
-        var slot = Int(ap[].load[ordering=Ordering.ACQUIRE]())
+        var slot = Int(ap[].load[ordering=Ordering.acquire]())
         var hdr = self._plan_hdr_ptr(slot)[]
         if hdr.num_steps <= 0 or hdr.output_node < 0:
             return PHX_AUD_ERR_NOT_READY
-        var topo = Pointer[Int32, ImmutAnyOrigin](
+        var topo = Pointer[Int32, ImmAnyOrigin](
             unsafe_from_address=self.plan_topo_addr + slot * MAX_DAG_NODES * 4
         )
 
@@ -555,8 +555,8 @@ struct AudioGraph(Copyable, Movable, TrivialRegisterPassable):
             var np = self._node_ptr(nid)
             if np[].kind == NODE_INPUT:
                 if in_l_addr != 0 and in_r_addr != 0:
-                    var il = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=in_l_addr)
-                    var ir = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=in_r_addr)
+                    var il = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=in_l_addr)
+                    var ir = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=in_r_addr)
                     var ol = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dl)
                     var orp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dr)
                     for i in range(num_frames):
@@ -578,8 +578,8 @@ struct AudioGraph(Copyable, Movable, TrivialRegisterPassable):
         var out_blk = self._blk_ptr(Int(hdr.output_node))[]
         out_blk.sanitize_inplace(num_frames)
         if out_l_addr != 0 and out_r_addr != 0:
-            var sl = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=out_blk.channel_addr(0))
-            var sr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=out_blk.channel_addr(1))
+            var sl = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=out_blk.channel_addr(0))
+            var sr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=out_blk.channel_addr(1))
             var dl = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_l_addr)
             var dr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_r_addr)
             for i in range(num_frames):

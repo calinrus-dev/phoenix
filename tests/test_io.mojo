@@ -70,7 +70,7 @@ def test_y4m_roundtrip() raises:
     assert_equal(rd.info.height, 16)
     assert_equal(rd.info.frame_count, 2)
     var view0 = rd.next_frame_view().value()
-    var p0 = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=view0.y_addr)
+    var p0 = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=view0.y_addr)
     assert_equal(Int(p0[unsafe_offset = 5 * 32 + 7]), 16 + ((5 * 7 + 7 * 3) & 127))
 
 
@@ -247,7 +247,7 @@ def test_mkv_roundtrip() raises:
     assert_equal(Int(dm.tracks[vi].samples[1].pts_ms), 33)
     var rp = dm.read_packet(vi, 0)
     assert_equal(rp.byte_len, 8)
-    var rptr = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=rp.data_addr())
+    var rptr = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=rp.data_addr())
     assert_equal(Int(rptr[unsafe_offset=0]), 0xA0)
     assert_equal(Int(rptr[unsafe_offset=7]), 0xA7)
     keep(rp)
@@ -275,7 +275,7 @@ def test_png_rgba8_roundtrip() raises:
     var img = read_png_rgba8(path)
     assert_equal(img.width, w)
     assert_equal(img.height, h)
-    var dp = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=img.data_addr())
+    var dp = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=img.data_addr())
     for i in range(w * h * 4):
         assert_equal(Int(sp[unsafe_offset=i]), Int(dp[unsafe_offset=i]))
     keep(src)

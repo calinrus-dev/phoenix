@@ -1,4 +1,5 @@
 """Decoupled multi-threaded async ring-buffer H.264 -> AV1 transcode pipeline (bounded backpressure)."""
+from std.memory import OpaquePointer
 
 from std.benchmark import keep
 from phx_codec import (
@@ -90,18 +91,18 @@ def _async_h264_decode_filter_worker(raw_ctx: OpaquePointer[MutUntrackedOrigin])
         pal_queue_close(c.queue)
         return
 
-    var offs = Pointer[Int64, ImmutAnyOrigin](unsafe_from_address=c.offsets_addr)
-    var szs = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=c.sizes_addr)
-    var ptss = Pointer[Int64, ImmutAnyOrigin](unsafe_from_address=c.pts_addr)
-    var keys = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=c.keys_addr)
+    var offs = Pointer[Int64, ImmAnyOrigin](unsafe_from_address=c.offsets_addr)
+    var szs = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=c.sizes_addr)
+    var ptss = Pointer[Int64, ImmAnyOrigin](unsafe_from_address=c.pts_addr)
+    var keys = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=c.keys_addr)
 
     var param_sets = List[UInt8](length=c.params_len, fill=0)
     if c.params_len > 0:
         copy_bytes(Int(param_sets.unsafe_ptr()), c.params_addr, c.params_len)
 
     var fslots = pal_alloc_aligned(72, 64)
-    var p_i64 = Pointer[Int64, MutAnyOrigin](unsafe_from_address=fslots)
-    var p_i32 = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=fslots)
+    var p_i64 = Pointer[Int64, MutUntrackedOrigin](unsafe_from_address=fslots)
+    var p_i32 = Pointer[Int32, ImmUntrackedOrigin](unsafe_from_address=fslots)
     var produced = 0
 
     var out_ys = align_up_64(c.out_w)
@@ -121,7 +122,7 @@ def _async_h264_decode_filter_worker(raw_ctx: OpaquePointer[MutUntrackedOrigin])
         except:
             pass
 
-    def _emit_decoded(pts_val: Int64) capturing:
+    def _emit_decoded(pts_val: Int64) {imm, mut produced, mut reusable_out}:
         var y_stride = Int(p_i32[unsafe_offset=8])
         var u_stride = Int(p_i32[unsafe_offset=9])
         var y_addr = Int(p_i64[unsafe_offset=6])
@@ -313,7 +314,7 @@ def run_async_h264_mp4_to_av1(
         var pop_rc = pal_queue_pop(q, Int(Pointer(to=item)))
         if pop_rc != 1 or item == 0:
             break
-        var desc = Pointer[_H264QueuedFrame, ImmutAnyOrigin](unsafe_from_address=item)[unsafe_offset=0]
+        var desc = Pointer[_H264QueuedFrame, ImmAnyOrigin](unsafe_from_address=item)[unsafe_offset=0]
         pal_free_aligned(item)
         var base = pal_buf_data(desc.buf_handle)
         enc.send_raw_planes(

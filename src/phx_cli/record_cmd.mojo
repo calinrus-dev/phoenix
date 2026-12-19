@@ -126,7 +126,7 @@ def _drain_audio_to_opus(
     if len(f32_in) < total_in_samples:
         f32_in.resize(total_in_samples, Float32(0.0))
     if audio_is_s16:
-        var s16p = Pointer[Int16, ImmutAnyOrigin](unsafe_from_address=Int(raw_buf.unsafe_ptr()))
+        var s16p = Pointer[Int16, ImmAnyOrigin](unsafe_from_address=Int(raw_buf.unsafe_ptr()))
         comptime INV_32768 = Float32(1.0 / 32768.0)
         for k in range(total_in_samples):
             f32_in[k] = Float32(s16p[unsafe_offset=k]) * INV_32768

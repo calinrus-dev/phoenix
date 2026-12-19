@@ -366,7 +366,7 @@ struct GammaLut(Copyable, Movable):
         return v0 + (v1 - v0) * frac
 
     @always_inline
-    def ptr(self) -> Pointer[Float32, ImmutAnyOrigin]:
-        return Pointer[Float32, ImmutAnyOrigin](
+    def ptr(self) -> Pointer[Float32, ImmAnyOrigin]:
+        return Pointer[Float32, ImmAnyOrigin](
             unsafe_from_address=Int(self.table.unsafe_ptr())
         )

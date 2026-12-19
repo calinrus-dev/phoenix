@@ -66,7 +66,7 @@ def _copy_decoded_frame(
     ref raw_slots: List[Int64], timebase: Rational64
 ) raises -> VideoFrame:
     """Copies C PhxDecodedVideoFrame (72B, 9 Int64 slots) into an owned 64B-aligned VideoFrame."""
-    var p_i32 = Pointer[Int32, ImmutAnyOrigin](
+    var p_i32 = Pointer[Int32, ImmAnyOrigin](
         unsafe_from_address=Int(raw_slots.unsafe_ptr())
     )
     var w = Int(p_i32[unsafe_offset=0])
@@ -107,7 +107,7 @@ def _copy_encoded_packet(
 ) raises -> Packet:
     """Copies C PhxEncodedPacket (40B, 5 Int64 slots) into an owned refcounted Packet."""
     var data_addr = Int(raw_slots[0])
-    var p_u32 = Pointer[UInt32, ImmutAnyOrigin](
+    var p_u32 = Pointer[UInt32, ImmAnyOrigin](
         unsafe_from_address=Int(raw_slots.unsafe_ptr())
     )
     var sz = Int(p_u32[unsafe_offset=2])

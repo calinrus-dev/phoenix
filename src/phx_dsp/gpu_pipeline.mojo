@@ -74,14 +74,14 @@ def probe_gpu_device() -> GpuDeviceInfo:
     if rc != PHX_PAL_OK:
         keep(raw)
         return info^
-    var p32 = Pointer[Int32, ImmutAnyOrigin](unsafe_from_address=Int(raw.unsafe_ptr()))
+    var p32 = Pointer[Int32, ImmAnyOrigin](unsafe_from_address=Int(raw.unsafe_ptr()))
     info.available = p32[unsafe_offset=0] != 0
     info.device_id = Int(p32[unsafe_offset=1])
     info.sm_major = Int(p32[unsafe_offset=2])
     info.sm_minor = Int(p32[unsafe_offset=3])
     info.sm_count = Int(p32[unsafe_offset=4])
     info.total_vram_bytes = UInt64(raw[3])
-    var pb = Pointer[UInt8, ImmutAnyOrigin](
+    var pb = Pointer[UInt8, ImmAnyOrigin](
         unsafe_from_address=Int(raw.unsafe_ptr()) + 32
     )
     var name = String()
@@ -442,7 +442,7 @@ def probe_vk_device() -> VkDeviceInfo:
     if rc != PHX_PAL_OK:
         keep(raw)
         return info^
-    var p32 = Pointer[UInt32, ImmutAnyOrigin](unsafe_from_address=Int(raw.unsafe_ptr()))
+    var p32 = Pointer[UInt32, ImmAnyOrigin](unsafe_from_address=Int(raw.unsafe_ptr()))
     info.available = p32[unsafe_offset=0] != 0
     info.vendor_id = p32[unsafe_offset=1]
     info.device_id = p32[unsafe_offset=2]
@@ -450,7 +450,7 @@ def probe_vk_device() -> VkDeviceInfo:
     info.api_minor = p32[unsafe_offset=4]
     info.api_patch = p32[unsafe_offset=5]
     info.vram_bytes = UInt64(raw[3])
-    var pb = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(raw.unsafe_ptr()) + 32)
+    var pb = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(raw.unsafe_ptr()) + 32)
     var name = String()
     for i in range(256):
         var c = pb[unsafe_offset=i]

@@ -37,10 +37,10 @@ def _cmul_acc_simd(
     n: Int,
 ):
     """SIMD W=8 complex multiply-accumulate: acc += fdl * ir over `n` frequency bins."""
-    var fr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=fdl_re_addr)
-    var fi = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=fdl_im_addr)
-    var hr = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=ir_re_addr)
-    var hi = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=ir_im_addr)
+    var fr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=fdl_re_addr)
+    var fi = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=fdl_im_addr)
+    var hr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ir_re_addr)
+    var hi = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ir_im_addr)
     var ar = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=acc_re_addr)
     var ai = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=acc_im_addr)
     var i = 0
@@ -132,7 +132,7 @@ struct _UniformStage(Copyable, Movable, TrivialRegisterPassable):
         """Transforms IR slice `[ir_offset .. ir_offset + num_parts*B)` into partitioned spectra."""
         var b = self.block_size
         var n = self.fft_size
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=ir_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ir_addr)
         var tmp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.in_hist_addr)
         for p in range(self.num_parts):
             zero_bytes(self.in_hist_addr, n * 4)
@@ -164,7 +164,7 @@ struct _UniformStage(Copyable, Movable, TrivialRegisterPassable):
         var b = self.block_size
         var n = self.fft_size
         var hist = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.in_hist_addr)
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=in_addr)
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=in_addr)
         # Shift previous B samples to [0..B-1], copy new B samples to [B..2B-1]
         for i in range(b):
             hist[unsafe_offset=i] = hist[unsafe_offset=b + i]
@@ -195,7 +195,7 @@ struct _UniformStage(Copyable, Movable, TrivialRegisterPassable):
             )
 
         _ = self.fft.inverse_real(self.acc_re_addr, self.acc_im_addr, self.acc_re_addr)
-        var y = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=self.acc_re_addr)
+        var y = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.acc_re_addr)
         var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_addr)
         if accumulate:
             for i in range(b):
@@ -351,7 +351,7 @@ struct PartitionedConvolver(Copyable, Movable, TrivialRegisterPassable):
             # Add precomputed tail output sub-block from the previous 4B input block
             if self.tail_primed:
                 var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_addr)
-                var tout = Pointer[Float32, ImmutAnyOrigin](
+                var tout = Pointer[Float32, ImmAnyOrigin](
                     unsafe_from_address=self.tail_out_addr + sub * b * 4
                 )
                 for i in range(b):
@@ -361,7 +361,7 @@ struct PartitionedConvolver(Copyable, Movable, TrivialRegisterPassable):
             var tin = Pointer[Float32, MutUntrackedOrigin](
                 unsafe_from_address=self.tail_in_addr + sub * b * 4
             )
-            var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=in_addr)
+            var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=in_addr)
             for i in range(b):
                 tin[unsafe_offset=i] = src[unsafe_offset=i]
 
