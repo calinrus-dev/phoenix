@@ -231,6 +231,13 @@ def test_pal() -> None:
     print("+", str(tsan_bin), flush=True)
     subprocess.run([str(tsan_bin)], cwd=ROOT, env=tsan_env, check=True)
 
+    if sys.platform == "linux":
+        for sanitizer, run_env in (("address,undefined", env), ("thread", tsan_env)):
+            recovery = out_bin.parent / f"test_audio_recovery_{sanitizer.split(',')[0]}"
+            flags = [f"-fsanitize={sanitizer}" if arg == "-fsanitize=thread" else arg for arg in tsan_base]
+            _run([*flags, str(ROOT / "tests" / "test_audio_recovery.c"), "-o", str(recovery), "-ldl"], env=_mojo_env())
+            subprocess.run([str(recovery)], cwd=ROOT, env=run_env, check=True, timeout=60)
+
     dispatch = out_bin.parent / "test_dispatch_tsan"
     _run([*tsan_base, str(ROOT / "tests" / "test_dispatch.c"), "-o", str(dispatch), "-ldl"], env=_mojo_env())
     subprocess.run([str(dispatch)], cwd=ROOT, env=tsan_env, check=True, timeout=30)
