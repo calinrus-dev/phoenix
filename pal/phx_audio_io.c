@@ -20,6 +20,7 @@
 #endif
 #if !defined(_WIN32)
 #include <dlfcn.h>
+#include <time.h>
 #endif
 
 /* ==================== Hardware FTZ + DAZ Denormal Flush ==================== */
@@ -235,6 +236,7 @@ uint32_t phx_audio_spsc_pop(PhxAudioSpscView* ring, void* out_items, uint32_t ma
 #define PHX_PW_FLAG_MAP_BUFFERS     (1u << 2)
 #define PHX_PW_FLAG_RT_PROCESS      (1u << 4)
 #define PHX_PW_VERSION_STREAM_EV    2u
+#define PHX_PW_STATE_UNCONNECTED    0
 
 int phx_audio_load_pipewire(PhxPwApi* api) {
     memset(api, 0, sizeof(*api));
@@ -361,16 +363,36 @@ static void phx_pw_on_process(void* raw) {
     phx_audio_record_cb_timing(s, dt, n_frames);
 }
 
-static int phx_open_pipewire(PhxAudioStream* s, const PhxAudioConfig* cfg) {
-    if (!phx_audio_load_pipewire(&s->pw)) return 0;
-    s->pw.pw_init(NULL, NULL);
-    const char* app = (cfg->app_name && cfg->app_name[0]) ? cfg->app_name : "Phoenix Audio";
-    s->pw_loop = s->pw.pw_thread_loop_new(app, NULL);
-    if (!s->pw_loop) {
-        dlclose(s->pw.lib);
-        memset(&s->pw, 0, sizeof(s->pw));
-        return 0;
+/* A stream without a sink is only paused, and the session manager resumes it on the next one. It becomes
+ * unconnected when the server goes away, and nothing reconnects it then. */
+static void phx_pw_on_state(void* raw, int old_state, int state, const char* err) {
+    (void)old_state;
+    (void)err;
+    if (state <= PHX_PW_STATE_UNCONNECTED) phx_audio_device_lost((PhxAudioStream*)raw);
+}
+
+static void phx_pw_disconnect(PhxAudioStream* s) {
+    if (s->pw_loop) {
+        s->pw.pw_thread_loop_lock(s->pw_loop);
+        if (s->pw_midi_stream) s->pw.pw_stream_destroy(s->pw_midi_stream);
+        if (s->pw_in_stream) s->pw.pw_stream_destroy(s->pw_in_stream);
+        if (s->pw_out_stream) s->pw.pw_stream_destroy(s->pw_out_stream);
+        s->pw.pw_thread_loop_unlock(s->pw_loop);
+        s->pw.pw_thread_loop_destroy(s->pw_loop);
     }
+    if (s->duplex_in_buf) phx_free_aligned(s->duplex_in_buf);
+    s->pw_loop = NULL;
+    s->pw_out_stream = NULL;
+    s->pw_in_stream = NULL;
+    s->pw_midi_stream = NULL;
+    s->duplex_in_buf = NULL;
+    atomic_store_explicit(&s->midi_port_active, 0u, memory_order_relaxed);
+}
+
+static int phx_pw_connect(PhxAudioStream* s) {
+    const char* app = s->app_name;
+    s->pw_loop = s->pw.pw_thread_loop_new(app, NULL);
+    if (!s->pw_loop) return 0;
 
     char lat_str[32];
     snprintf(lat_str, sizeof(lat_str), "%u/%u", s->quantum_frames, s->sample_rate);
@@ -381,6 +403,7 @@ static int phx_open_pipewire(PhxAudioStream* s, const PhxAudioConfig* cfg) {
 
     memset(&s->pw_out_events, 0, sizeof(s->pw_out_events));
     s->pw_out_events.version = PHX_PW_VERSION_STREAM_EV;
+    s->pw_out_events.state_changed = phx_pw_on_state;
     s->pw_out_events.process = phx_pw_on_process;
 
     s->pw.pw_thread_loop_lock(s->pw_loop);
@@ -388,9 +411,7 @@ static int phx_open_pipewire(PhxAudioStream* s, const PhxAudioConfig* cfg) {
     s->pw_out_stream = s->pw.pw_stream_new_simple(loop, app, props, &s->pw_out_events, s);
     if (!s->pw_out_stream) {
         s->pw.pw_thread_loop_unlock(s->pw_loop);
-        s->pw.pw_thread_loop_destroy(s->pw_loop);
-        dlclose(s->pw.lib);
-        memset(&s->pw, 0, sizeof(s->pw));
+        phx_pw_disconnect(s);
         return 0;
     }
 
@@ -399,12 +420,8 @@ static int phx_open_pipewire(PhxAudioStream* s, const PhxAudioConfig* cfg) {
     const void* params[1] = { (const void*)pod_words };
     uint32_t pw_flags = PHX_PW_FLAG_AUTOCONNECT | PHX_PW_FLAG_MAP_BUFFERS | PHX_PW_FLAG_RT_PROCESS;
     if (s->pw.pw_stream_connect(s->pw_out_stream, PHX_SPA_DIR_OUTPUT, PHX_PW_ID_ANY, pw_flags, params, 1u) < 0) {
-        s->pw.pw_stream_destroy(s->pw_out_stream);
-        s->pw_out_stream = NULL;
         s->pw.pw_thread_loop_unlock(s->pw_loop);
-        s->pw.pw_thread_loop_destroy(s->pw_loop);
-        dlclose(s->pw.lib);
-        memset(&s->pw, 0, sizeof(s->pw));
+        phx_pw_disconnect(s);
         return 0;
     }
 
@@ -437,14 +454,131 @@ static int phx_open_pipewire(PhxAudioStream* s, const PhxAudioConfig* cfg) {
         }
     }
     s->pw.pw_thread_loop_unlock(s->pw_loop);
+    return 1;
+}
+
+static int phx_reopen_pipewire(PhxAudioStream* s) {
+    if (s->pw_loop) s->pw.pw_thread_loop_stop(s->pw_loop);
+    phx_pw_disconnect(s);
+    return phx_pw_connect(s);
+}
+
+static int phx_open_pipewire(PhxAudioStream* s, const PhxAudioConfig* cfg) {
+    if (!phx_audio_load_pipewire(&s->pw)) return 0;
+    s->pw.pw_init(NULL, NULL);
+    phx_audio_str_copy(s->app_name, sizeof(s->app_name), (cfg->app_name && cfg->app_name[0]) ? cfg->app_name : "Phoenix Audio");
+    if (!phx_pw_connect(s)) {
+        dlclose(s->pw.lib);
+        memset(&s->pw, 0, sizeof(s->pw));
+        return 0;
+    }
 
     s->backend_id = PHX_AUDIO_BACKEND_PIPEWIRE;
-    s->latency_frames = s->quantum_frames;
+    atomic_store_explicit(&s->latency_frames, s->quantum_frames, memory_order_relaxed);
     phx_audio_str_copy(s->backend_name, sizeof(s->backend_name), "PipeWire");
     phx_audio_str_copy(s->device_name, sizeof(s->device_name), (cfg->device_id && cfg->device_id[0]) ? cfg->device_id : "PipeWire Default");
     return 1;
 }
 #endif
+
+/* ==================== Lost Output Device Recovery ==================== */
+
+static int phx_audio_start_backend(PhxAudioStream* s) {
+#if !defined(_WIN32)
+    /* The recovery thread starts a lost device once it is open again. */
+    if (atomic_load_explicit(&s->device_lost, memory_order_acquire)) return 1;
+#endif
+#if defined(_WIN32)
+    if (s->backend_id == PHX_AUDIO_BACKEND_WASAPI) return phx_audio_start_wasapi(s);
+#elif defined(__APPLE__)
+    if (s->backend_id == PHX_AUDIO_BACKEND_COREAUDIO) return phx_audio_start_coreaudio(s);
+#elif defined(__ANDROID__)
+    if (s->backend_id == PHX_AUDIO_BACKEND_AAUDIO) return phx_audio_start_aaudio(s);
+#else
+    if (s->backend_id == PHX_AUDIO_BACKEND_PIPEWIRE) return s->pw.pw_thread_loop_start(s->pw_loop) >= 0;
+    if (s->backend_id == PHX_AUDIO_BACKEND_ALSA) return phx_audio_start_alsa(s);
+#endif
+    return 1;
+}
+
+#if !defined(_WIN32)
+/* Replaces the lost device without starting the new one. */
+static int phx_audio_reopen_backend(PhxAudioStream* s) {
+#if defined(__APPLE__)
+    return phx_audio_reopen_coreaudio(s);
+#elif defined(__ANDROID__)
+    return phx_audio_reopen_aaudio(s);
+#else
+    return s->backend_id == PHX_AUDIO_BACKEND_PIPEWIRE ? phx_reopen_pipewire(s) : phx_audio_reopen_alsa(s);
+#endif
+}
+
+static void phx_audio_wake_recovery(PhxAudioStream* s) {
+    pthread_mutex_lock(&s->recovery_lock);
+    pthread_cond_signal(&s->recovery_cond);
+    pthread_mutex_unlock(&s->recovery_lock);
+}
+
+/* Returns 0 as soon as the stream is stopping. */
+static int phx_audio_retry_wait(const PhxAudioStream* s) {
+    for (uint32_t ms = 0u; ms < PHX_AUDIO_RETRY_MS; ms += 10u) {
+        if (atomic_load_explicit(&s->stop_req, memory_order_acquire)) return 0;
+        struct timespec ts = { 0, 10000000L };
+        (void)nanosleep(&ts, NULL);
+    }
+    return !atomic_load_explicit(&s->stop_req, memory_order_acquire);
+}
+
+/* Reopens lost devices away from the thread that noticed. PipeWire, CoreAudio and AAudio streams cannot be
+ * closed from their own callbacks, and threads that an ALSA plugin creates in snd_pcm_open would inherit
+ * SCHED_FIFO from the audio thread. */
+static void* phx_audio_recovery_main(void* raw) {
+    PhxAudioStream* s = (PhxAudioStream*)raw;
+    for (;;) {
+        pthread_mutex_lock(&s->recovery_lock);
+        while (!atomic_load_explicit(&s->device_lost, memory_order_acquire) &&
+               !atomic_load_explicit(&s->stop_req, memory_order_acquire)) {
+            pthread_cond_wait(&s->recovery_cond, &s->recovery_lock);
+        }
+        pthread_mutex_unlock(&s->recovery_lock);
+        if (!phx_audio_retry_wait(s)) return NULL;
+        if (!phx_audio_reopen_backend(s)) continue;
+        /* Clear the flag before starting. The new device can already be lost when start returns. */
+        atomic_store_explicit(&s->device_lost, 0u, memory_order_release);
+        if (phx_audio_start_backend(s)) {
+            atomic_fetch_add_explicit(&s->reconnect_count, 1u, memory_order_relaxed);
+        } else {
+            atomic_store_explicit(&s->device_lost, 1u, memory_order_release);
+        }
+    }
+}
+#endif
+
+void phx_audio_device_lost(PhxAudioStream* s) {
+    /* Closing a device on purpose raises the same events. */
+    if (atomic_load_explicit(&s->stop_req, memory_order_acquire)) return;
+    atomic_store_explicit(&s->device_lost, 1u, memory_order_release);
+#if !defined(_WIN32)
+    phx_audio_wake_recovery(s);
+#endif
+}
+
+uint32_t phx_audio_stream_is_lost(const PhxAudioStream* s) {
+    return s ? atomic_load_explicit(&s->device_lost, memory_order_acquire) : 0u;
+}
+
+uint32_t phx_audio_stream_reconnect_count(const PhxAudioStream* s) {
+    return s ? atomic_load_explicit(&s->reconnect_count, memory_order_relaxed) : 0u;
+}
+
+int32_t phx_audio_stream_reopen(PhxAudioStream* s) {
+    if (!s) return PHX_AUDIO_ERR_INVALID;
+    if (s->backend_id == PHX_AUDIO_BACKEND_NULL || !atomic_load_explicit(&s->is_running, memory_order_acquire)) {
+        return PHX_AUDIO_ERR_STATE;
+    }
+    phx_audio_device_lost(s);
+    return PHX_AUDIO_OK;
+}
 
 /* ==================== Stream Open / Start / Stop / Close / Stats / Null ==================== */
 
@@ -468,10 +602,10 @@ int32_t phx_audio_open(
     s->sample_rate = sr;
     s->channels = ch;
     s->quantum_frames = q;
-    s->latency_frames = q;
     s->flags = cfg->flags ? cfg->flags : PHX_AUDIO_FLAG_PLAYBACK;
     s->cb = cb;
     s->user_ctx = user_ctx;
+    atomic_init(&s->latency_frames, q);
     atomic_init(&s->callbacks_total, 0u);
     atomic_init(&s->frames_total, 0u);
     atomic_init(&s->xruns, 0u);
@@ -479,7 +613,9 @@ int32_t phx_audio_open(
     atomic_init(&s->is_running, 0u);
     atomic_init(&s->ftz_daz_active, 0u);
     atomic_init(&s->midi_port_active, 0u);
-    atomic_init(&s->stop_req, 0u);
+    atomic_init(&s->stop_req, 1u); /* Cleared by phx_audio_start */
+    atomic_init(&s->device_lost, 0u);
+    atomic_init(&s->reconnect_count, 0u);
 
     uint32_t pref = cfg->backend_pref;
     int opened = 0;
@@ -507,7 +643,7 @@ int32_t phx_audio_open(
 
     if (!opened && (pref == PHX_AUDIO_BACKEND_AUTO || pref == PHX_AUDIO_BACKEND_NULL)) {
         s->backend_id = PHX_AUDIO_BACKEND_NULL;
-        s->latency_frames = s->quantum_frames;
+        atomic_store_explicit(&s->latency_frames, s->quantum_frames, memory_order_relaxed);
         phx_audio_str_copy(s->backend_name, sizeof(s->backend_name), "Null-Offline");
         phx_audio_str_copy(s->device_name, sizeof(s->device_name), "Deterministic Null Backend");
         opened = 1;
@@ -517,6 +653,10 @@ int32_t phx_audio_open(
         free(s);
         return PHX_AUDIO_ERR_UNAVAIL;
     }
+#if !defined(_WIN32)
+    pthread_mutex_init(&s->recovery_lock, NULL);
+    pthread_cond_init(&s->recovery_cond, NULL);
+#endif
     *out_stream = s;
     return PHX_AUDIO_OK;
 }
@@ -525,27 +665,18 @@ int32_t phx_audio_start(PhxAudioStream* s) {
     if (!s) return PHX_AUDIO_ERR_INVALID;
     if (atomic_load_explicit(&s->is_running, memory_order_acquire)) return PHX_AUDIO_OK;
     atomic_store_explicit(&s->stop_req, 0u, memory_order_release);
+    if (!phx_audio_start_backend(s)) return PHX_AUDIO_ERR_INIT;
+    atomic_store_explicit(&s->is_running, 1u, memory_order_release);
 
-#if defined(_WIN32)
-    if (s->backend_id == PHX_AUDIO_BACKEND_WASAPI) {
-        if (!phx_audio_start_wasapi(s)) return PHX_AUDIO_ERR_INIT;
-    }
-#elif defined(__APPLE__)
-    if (s->backend_id == PHX_AUDIO_BACKEND_COREAUDIO) {
-        if (!phx_audio_start_coreaudio(s)) return PHX_AUDIO_ERR_INIT;
-    }
-#elif defined(__ANDROID__)
-    if (s->backend_id == PHX_AUDIO_BACKEND_AAUDIO) {
-        if (!phx_audio_start_aaudio(s)) return PHX_AUDIO_ERR_INIT;
-    }
-#else
-    if (s->backend_id == PHX_AUDIO_BACKEND_PIPEWIRE) {
-        if (s->pw.pw_thread_loop_start(s->pw_loop) < 0) return PHX_AUDIO_ERR_INIT;
-    } else if (s->backend_id == PHX_AUDIO_BACKEND_ALSA) {
-        if (!phx_audio_start_alsa(s)) return PHX_AUDIO_ERR_INIT;
+#if !defined(_WIN32)
+    if (s->backend_id != PHX_AUDIO_BACKEND_NULL) {
+        s->recovery_started = pthread_create(&s->recovery_thread, NULL, phx_audio_recovery_main, s) == 0;
+        if (!s->recovery_started) {
+            (void)phx_audio_stop(s);
+            return PHX_AUDIO_ERR_INIT;
+        }
     }
 #endif
-    atomic_store_explicit(&s->is_running, 1u, memory_order_release);
     return PHX_AUDIO_OK;
 }
 
@@ -554,6 +685,13 @@ int32_t phx_audio_stop(PhxAudioStream* s) {
     if (!atomic_load_explicit(&s->is_running, memory_order_acquire)) return PHX_AUDIO_OK;
     atomic_store_explicit(&s->stop_req, 1u, memory_order_release);
 
+#if !defined(_WIN32)
+    if (s->recovery_started) {
+        phx_audio_wake_recovery(s);
+        pthread_join(s->recovery_thread, NULL);
+        s->recovery_started = 0;
+    }
+#endif
 #if defined(_WIN32)
     if (s->backend_id == PHX_AUDIO_BACKEND_WASAPI) phx_audio_stop_wasapi(s);
 #elif defined(__APPLE__)
@@ -582,19 +720,15 @@ void phx_audio_close(PhxAudioStream* s) {
     if (s->backend_id == PHX_AUDIO_BACKEND_AAUDIO) phx_audio_close_aaudio(s);
 #else
     if (s->backend_id == PHX_AUDIO_BACKEND_PIPEWIRE) {
-        if (s->pw_loop) {
-            s->pw.pw_thread_loop_lock(s->pw_loop);
-            if (s->pw_midi_stream) s->pw.pw_stream_destroy(s->pw_midi_stream);
-            if (s->pw_in_stream) s->pw.pw_stream_destroy(s->pw_in_stream);
-            if (s->pw_out_stream) s->pw.pw_stream_destroy(s->pw_out_stream);
-            s->pw.pw_thread_loop_unlock(s->pw_loop);
-            s->pw.pw_thread_loop_destroy(s->pw_loop);
-        }
-        if (s->duplex_in_buf) phx_free_aligned(s->duplex_in_buf);
+        phx_pw_disconnect(s);
         if (s->pw.lib) dlclose(s->pw.lib);
     } else if (s->backend_id == PHX_AUDIO_BACKEND_ALSA) {
         phx_audio_close_alsa(s);
     }
+#endif
+#if !defined(_WIN32)
+    pthread_cond_destroy(&s->recovery_cond);
+    pthread_mutex_destroy(&s->recovery_lock);
 #endif
     free(s);
 }
@@ -607,7 +741,7 @@ int32_t phx_audio_get_stats(const PhxAudioStream* s, PhxAudioStats* out_stats) {
     out_stats->xruns            = atomic_load_explicit(&s->xruns, memory_order_relaxed);
     out_stats->sample_rate      = s->sample_rate;
     out_stats->channels         = s->channels;
-    out_stats->latency_frames   = s->latency_frames;
+    out_stats->latency_frames   = atomic_load_explicit(&s->latency_frames, memory_order_relaxed);
     out_stats->backend_id       = s->backend_id;
     out_stats->cpu_load_x100    = atomic_load_explicit(&s->cpu_load_x100, memory_order_relaxed);
     out_stats->is_running       = atomic_load_explicit(&s->is_running, memory_order_acquire);

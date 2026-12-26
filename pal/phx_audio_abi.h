@@ -156,6 +156,23 @@ int32_t phx_audio_null_render(
     uint32_t        num_frames
 );
 
+/* ==================== Lost Output Device (all <= 4 args) ==================== */
+
+/* A started stream whose output device disappears stops calling back and tries every 100 ms to open the
+ * same device id again, or the current default output if it was opened without one. The sample rate and
+ * channel count from phx_audio_open never change. The PipeWire session manager moves streams between
+ * sinks, so on that backend only a lost server connection counts. */
+
+/* 1 while the stream waits for a device. is_running in PhxAudioStats stays 1 meanwhile. */
+uint32_t phx_audio_stream_is_lost(const PhxAudioStream* stream);
+
+/* Devices opened again since phx_audio_open. */
+uint32_t phx_audio_stream_reconnect_count(const PhxAudioStream* stream);
+
+/* Handles the device of a started stream as lost, for example to follow a new default output.
+ * Call it from the thread that starts and stops the stream. */
+int32_t  phx_audio_stream_reopen(PhxAudioStream* stream);
+
 /* ==================== Lock-Free 64B SPSC Ring (all <= 4 args) ==================== */
 
 int32_t  phx_audio_spsc_init(

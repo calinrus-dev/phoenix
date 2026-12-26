@@ -26,6 +26,7 @@ Rules for AI coding agents and automated contributors working in `phoenix`:
      - `phx_graph` must reject implicit color-space conversions and implicit `MemoryDomain` transfers (`HostLinear` <-> `DeviceGPU`).
      - `DLPack` exports are strictly per-plane (`DLManagedTensorVersioned`) with exact strides and refcount release; never emit bogus single-tensor views of chroma-subsampled planar YUV.
      - Audio C ABI (`pal/phx_audio_abi.h`) preserves `<= 4` scalar integer/pointer arguments, `<stdint.h>` fixed-width types, hardware FTZ+DAZ on RT callbacks, and 64B cache-line separated wait-free SPSC rings (`PhxAudioSpscView`).
+     - A lost audio device never spins the real-time thread. Backends report it once, and it is reopened at most every 100 ms with the same sample rate and channel count (`tests/test_audio_recovery.c`).
    - **Numerical & Spatial Accuracy:**
      - Fixed-point `Int16` SIMD YUV<->RGB must never overflow across `[0, 255]^3` (verified against `Float64` reference with `MAE <= 1 LSB`).
      - Zero-copy `YUV420p` crop folds only on even `(x, y)` coordinates.

@@ -5,6 +5,7 @@
 
 #include "phx_audio_abi.h"
 
+#include <stdarg.h>
 #include <stdatomic.h>
 
 #if !defined(_WIN32)
@@ -21,6 +22,11 @@ void     phx_audio_restore_ftz_daz(uint32_t prev_state, uint32_t was_supported);
 /* Private helpers shared across PAL audio translation units */
 void phx_audio_str_copy(char* dst, size_t cap, const char* src);
 void phx_audio_record_cb_timing(PhxAudioStream* s, uint64_t dt_ns, uint32_t frames);
+
+#define PHX_AUDIO_RETRY_MS 100u /* Pause before each attempt to reopen a lost device */
+
+/* Reports that the output device is gone. Backends may call it from any thread. */
+void phx_audio_device_lost(PhxAudioStream* s);
 
 /* Minimal ABI-exact PipeWire 0.3 & ALSA dlopen function tables (Linux desktop) */
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -100,6 +106,8 @@ typedef struct {
     unsigned int step;
 } PhxSndPcmChannelArea;
 
+typedef void (*PhxAlsaErrorFn)(const char* file, int line, const char* func, int err, const char* fmt, va_list arg);
+
 typedef struct {
     void* lib;
     int (*snd_pcm_open)(void** pcm, const char* name, int stream, int mode);
@@ -116,6 +124,7 @@ typedef struct {
     int (*snd_pcm_hw_params)(void* pcm, void* params);
     int (*snd_pcm_prepare)(void* pcm);
     int (*snd_pcm_start)(void* pcm);
+    int (*snd_pcm_state)(void* pcm);
     int (*snd_pcm_drop)(void* pcm);
     int (*snd_pcm_recover)(void* pcm, int err, int silent);
     int (*snd_pcm_wait)(void* pcm, int timeout_ms);
@@ -126,14 +135,18 @@ typedef struct {
     int (*snd_device_name_hint)(int card, const char* iface, void*** hints);
     char* (*snd_device_name_get_hint)(const void* hint, const char* id);
     int (*snd_device_name_free_hint)(void** hints);
+    PhxAlsaErrorFn (*snd_lib_error_set_local)(PhxAlsaErrorFn func);
 } PhxAlsaApi;
 #elif defined(__APPLE__)
+typedef void (*PhxCaPropertyProc)(void* in_ref_con, void* in_unit, uint32_t in_id, uint32_t in_scope, uint32_t in_elem);
 typedef struct {
     void* lib;
     void*   (*AudioComponentFindNext)(void* in_comp, const void* in_desc);
     int32_t (*AudioComponentInstanceNew)(void* in_comp, void** out_inst);
     int32_t (*AudioComponentInstanceDispose)(void* in_inst);
     int32_t (*AudioUnitSetProperty)(void* in_unit, uint32_t in_id, uint32_t in_scope, uint32_t in_elem, const void* in_data, uint32_t in_size);
+    int32_t (*AudioUnitGetProperty)(void* in_unit, uint32_t in_id, uint32_t in_scope, uint32_t in_elem, void* out_data, uint32_t* io_size);
+    int32_t (*AudioUnitAddPropertyListener)(void* in_unit, uint32_t in_id, PhxCaPropertyProc in_proc, void* in_ref_con);
     int32_t (*AudioUnitInitialize)(void* in_unit);
     int32_t (*AudioUnitUninitialize)(void* in_unit);
     int32_t (*AudioOutputUnitStart)(void* in_unit);
@@ -141,6 +154,7 @@ typedef struct {
 } PhxCoreAudioApi;
 #elif defined(__ANDROID__)
 typedef int32_t (*PhxAAudioDataCb)(void* stream, void* user_data, void* audio_data, int32_t num_frames);
+typedef void    (*PhxAAudioErrorCb)(void* stream, void* user_data, int32_t error);
 typedef struct {
     void* lib;
     int32_t (*AAudio_createStreamBuilder)(void** out_builder);
@@ -153,6 +167,7 @@ typedef struct {
     void    (*AAudioStreamBuilder_setPerformanceMode)(void* builder, int32_t mode);
     void    (*AAudioStreamBuilder_setFramesPerDataCallback)(void* builder, int32_t frames);
     void    (*AAudioStreamBuilder_setDataCallback)(void* builder, PhxAAudioDataCb cb, void* user_data);
+    void    (*AAudioStreamBuilder_setErrorCallback)(void* builder, PhxAAudioErrorCb cb, void* user_data);
     int32_t (*AAudioStreamBuilder_openStream)(void* builder, void** out_stream);
     int32_t (*AAudioStream_getSampleRate)(void* stream);
     int32_t (*AAudioStream_getChannelCount)(void* stream);
@@ -168,7 +183,7 @@ struct PhxAudioStream {
     uint32_t         sample_rate;
     uint32_t         channels;
     uint32_t         quantum_frames;
-    uint32_t         latency_frames;
+    _Atomic uint32_t latency_frames;  /* A reopened device can have another buffer size */
     uint32_t         flags;
     PhxAudioCallback cb;
     void*            user_ctx;
@@ -181,11 +196,21 @@ struct PhxAudioStream {
     _Atomic uint32_t ftz_daz_active;
     _Atomic uint32_t midi_port_active;
     _Atomic uint32_t stop_req;
+    _Atomic uint32_t device_lost;
+    _Atomic uint32_t reconnect_count;
 
     char             backend_name[32];
     char             device_name[PHX_AUDIO_NAME_MAX];
 
+#if !defined(_WIN32)
+    pthread_mutex_t   recovery_lock;
+    pthread_cond_t    recovery_cond;
+    pthread_t         recovery_thread;
+    int               recovery_started;
+#endif
+
 #if defined(__linux__) && !defined(__ANDROID__)
+    char              app_name[PHX_AUDIO_NAME_MAX];
     PhxPwApi          pw;
     void*             pw_loop;
     void*             pw_out_stream;
@@ -224,16 +249,19 @@ struct PhxAudioStream {
 #if defined(__linux__) && !defined(__ANDROID__)
 int  phx_audio_load_pipewire(PhxPwApi* api);
 int  phx_audio_open_alsa(PhxAudioStream* s, const PhxAudioConfig* cfg);
+int  phx_audio_reopen_alsa(PhxAudioStream* s);
 int  phx_audio_start_alsa(PhxAudioStream* s);
 void phx_audio_stop_alsa(PhxAudioStream* s);
 void phx_audio_close_alsa(PhxAudioStream* s);
 #elif defined(__APPLE__)
 int  phx_audio_open_coreaudio(PhxAudioStream* s, const PhxAudioConfig* cfg);
+int  phx_audio_reopen_coreaudio(PhxAudioStream* s);
 int  phx_audio_start_coreaudio(PhxAudioStream* s);
 void phx_audio_stop_coreaudio(PhxAudioStream* s);
 void phx_audio_close_coreaudio(PhxAudioStream* s);
 #elif defined(__ANDROID__)
 int  phx_audio_open_aaudio(PhxAudioStream* s, const PhxAudioConfig* cfg);
+int  phx_audio_reopen_aaudio(PhxAudioStream* s);
 int  phx_audio_start_aaudio(PhxAudioStream* s);
 void phx_audio_stop_aaudio(PhxAudioStream* s);
 void phx_audio_close_aaudio(PhxAudioStream* s);

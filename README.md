@@ -33,7 +33,7 @@ The first case copies compressed packets. The second includes decoding, filterin
 ## Code map
 
 - [Container I/O](src/phx_io/) reads and writes media files. Start with the [MP4 writer](src/phx_io/mp4_mux.mojo).
-- [Audio](src/phx_audio/) uses caller-provided memory. The [C interface](pal/phx_audio_abi.h) exposes device streams, callbacks and ring buffers.
+- [Audio](src/phx_audio/) uses caller-provided memory. The [C interface](pal/phx_audio_abi.h) exposes device streams, callbacks and ring buffers. A stream reopens its output device after losing it.
 - [Signal processing](src/phx_dsp/) implements the filters. [Graph validation](src/phx_graph/) checks formats and memory domains.
 - [Platform code](pal/) connects audio devices, codecs and accelerators to the engine. Device support depends on the build and host.
 
