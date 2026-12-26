@@ -1,0 +1,39 @@
+name: macOS PAL
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-pal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-audio-fdtd-pal:
+    name: macOS Apple Silicon CoreAudio + MoltenVK FDTD PAL (ASan/UBSan)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Exercise changing CPU strip worker limits on Apple Silicon
+        timeout-minutes: 2
+        run: |
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ipal -Ideps/stolas/pal deps/stolas/pal/stolas_jobs.c tests/test_dispatch.c -o /tmp/test_phx_dispatch
+          /tmp/test_phx_dispatch
+      - name: Compile macOS CoreAudio + MoltenVK FDTD PAL & run ASan/UBSan test
+        run: |
+          clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ipal -Ideps/stolas/pal \
+            deps/stolas/pal/stolas_os.c deps/stolas/pal/stolas_jobs.c \
+            pal/phx_audio_io.c pal/phx_audio_backends.c pal/phx_audio_stream.c pal/phx_vk_fdtd.c \
+            tests/test_audio_tsan.c -o /tmp/test_phx_macos_audio
+          /tmp/test_phx_macos_audio
