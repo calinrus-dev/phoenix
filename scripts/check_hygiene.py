@@ -21,6 +21,9 @@ LAYER_ALLOWED_DEPS: dict[str, frozenset[str]] = {
 
 HARD_LINE_CAP = 800
 
+# Written by scripts/compile_shaders.py.
+GENERATED_PAL_HEADERS = frozenset({"phx_vk_spv.h", "phx_vk_fdtd_spv.h"})
+
 IMPORT_FROM_RE = re.compile(r"^\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\b")
 IMPORT_PLAIN_RE = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)")
 PYTHON_IMPORT_RE = re.compile(r"(?:^|\s)(?:from|import)\s+(?:std\.)?python\b")
@@ -73,6 +76,18 @@ def check_mojo_sources(errors: list[str]) -> int:
     return count
 
 
+def check_pal_sources(errors: list[str]) -> int:
+    count = 0
+    for path in sorted((ROOT / "pal").glob("*.[ch]")):
+        if path.name in GENERATED_PAL_HEADERS:
+            continue
+        count += 1
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if len(lines) > HARD_LINE_CAP:
+            errors.append(f"pal/{path.name}: {len(lines)} lines exceeds hard cap ({HARD_LINE_CAP})")
+    return count
+
+
 def check_markdown_links(errors: list[str]) -> int:
     md_files = [
         p for p in sorted(ROOT.rglob("*.md"))
@@ -96,6 +111,7 @@ def check_markdown_links(errors: list[str]) -> int:
 def main() -> int:
     errors: list[str] = []
     mojo_count = check_mojo_sources(errors)
+    pal_count = check_pal_sources(errors)
     md_count = check_markdown_links(errors)
 
     if errors:
@@ -104,8 +120,8 @@ def main() -> int:
         return 1
 
     print(
-        f"PASS hygiene | {mojo_count} Mojo sources checked, {md_count} Markdown files checked, "
-        "0 layering/FFI/link violations"
+        f"PASS hygiene | {mojo_count} Mojo sources checked, {pal_count} handwritten PAL sources checked, "
+        f"{md_count} Markdown files checked, 0 size/layering/FFI/link violations"
     )
     return 0
 

@@ -26,7 +26,7 @@ Every package compiles and passes tests in strict isolation (`python3 scripts/ch
              |                                   |
 deps/stolas/pal/ (stolas_os.c + stolas_jobs.c via thin adapter pal/phx_pal.h)
 pal/ (phx_audio_io/backends/stream.c + phx_gpu.c + phx_vk.c + phx_vk_fdtd.c
-      + phx_codecs.c + phx_nvcodec.c)
+      + phx_codecs*.c + phx_nvcodec.c)
   |
   v  [Single FFI boundary: src/phx_core/pal*.mojo]
 +------------+
@@ -73,7 +73,9 @@ All OS, threading, audio hardware, codec, and GPU runtime calls route through st
 
 - **Base PAL via `deps/stolas` (`deps/stolas/pal/stolas_os.c`, `stolas_jobs.c` + adapter `pal/phx_pal.h`):** Aligned allocator, monotonic clock/CPU/RSS, lock-free work-stealing job pool, dedicated async stage threads, bounded MPMC ring queues, atomic refcounted CoW buffers, safe `mmap`/buffered file I/O, `EINTR`-aware stream pipe reader, async-signal-safe `SIGINT`/`SIGTERM` handlers, and official DLPack v1.0 descriptors.
 - **Native Hardware Audio I/O (`pal/phx_audio_abi.h`, `pal/phx_audio_io.{h,c}`, `pal/phx_audio_backends.c`, `pal/phx_audio_stream.c`):** Strict `<= 4`-arg C11 ABI (`phoenix-audio.pc`), hardware **FTZ+DAZ** enabled on RT callbacks, 100% runtime `dlopen` for **Linux PipeWire 0.3** (quantum 64–256, duplex, MIDI port), **Linux ALSA** (`snd_pcm_mmap_*` + `SCHED_FIFO`), **Win32 WASAPI** (`IAudioClient3`/Exclusive + MMCSS `"Pro Audio"`), **macOS CoreAudio** (`AudioUnit` `DefaultOutput` via `AudioToolbox.framework`), **Android `AAudio`** (`libaaudio.so` low-latency float32 callback), deterministic **Null** backend, and background lock-free WAV file streamer into 64B SPSC rings.
-- **GPU Compute & Hardware Video (`pal/phx_gpu.c`, `pal/phx_vk.c`, `pal/phx_vk_fdtd.c`, `pal/phx_codecs.c`, `pal/phx_nvcodec.c`):** Runtime `dlopen` CUDA Driver + NVRTC JIT (`kDLCUDA` DLPack v1.0), cross-vendor **Vulkan 1.1+ Compute SPIR-V** for both video filters (`pal/phx_vk_spv.h`) and 2D/3D acoustic FDTD IR baking (`pal/shaders/fdtd_wave.comp` → `pal/phx_vk_fdtd_spv.h`), BSD software codecs (`dav1d`, `SVT-AV1`, `OpenH264`, `libopus`, `libFLAC`), and runtime `NVDEC`/`NVENC` zero-copy VRAM transcoding.
+- **GPU Compute & Hardware Video (`pal/phx_gpu.c`, `pal/phx_vk.c`, `pal/phx_vk_fdtd.c`, `pal/phx_codecs*.c`, `pal/phx_nvcodec.c`):** Runtime `dlopen` CUDA Driver + NVRTC JIT (`kDLCUDA` DLPack v1.0), cross-vendor **Vulkan 1.1+ Compute SPIR-V** for both video filters (`pal/phx_vk_spv.h`) and 2D/3D acoustic FDTD IR baking (`pal/shaders/fdtd_wave.comp` → `pal/phx_vk_fdtd_spv.h`), BSD software codecs (`dav1d`, `SVT-AV1`, `OpenH264`, `libopus`, `libFLAC`), and runtime `NVDEC`/`NVENC` zero-copy VRAM transcoding.
+
+The hygiene gate limits handwritten files in `pal/` to 800 lines. `phx_audio_backends.c` includes one private header per platform backend and stays a single translation unit, because other projects compile it by name. `phx_gpu.c` and `phx_vk.c` do the same so that their state remains `static`. The codecs share no state, so AV1, H.264 and audio have separate sources. The packaged include directory leaves the private headers out.
 
 A started audio stream survives the loss of its output device. The callback pauses, `phx_audio_stream_is_lost` returns 1, and the stream tries to open the device again every 100 ms with the sample rate and channel count it already had. On Linux, macOS and Android a separate thread does this, because a stream cannot be closed from its own callback and threads created by an ALSA plugin would inherit `SCHED_FIFO`. On Windows the WASAPI thread does it, and the audio engine converts if the new endpoint mixes in another format. PipeWire streams already move between sinks, so there it covers a restarted server. The [recovery test](../tests/test_audio_recovery.c) scripts these failures for ALSA and PipeWire.
 

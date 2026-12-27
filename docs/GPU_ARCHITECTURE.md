@@ -18,7 +18,7 @@ The [Stolas worker barrier](ARCHITECTURE.md) covers CPU strip dispatches in `Hos
 
 - **Zero Link-Time Dependency:** Dynamically loads `libcuda.so.1` and `libnvrtc.so` via `dlopen`. Degrades silently on CPU-only hosts.
 - **Primary Context & `kDLCUDA` DLPack v1.0:** Retains the CUDA primary context so refcounted `GpuBufferRef` allocations export directly as official `DLManagedTensorVersioned` v1.0 (`kDLCUDA`) per-plane tensors.
-- **SM-Targeted NVRTC JIT + FNV-1a Disk Cache:** Compiles fused YUV420p, NV12, and packed `RGBA8/BGRA8/RGB24 → NV12` kernels once per SM architecture and source hash (`/tmp/phoenix_ptx_sm<M><m>_<hash>.ptx`).
+- **SM-Targeted NVRTC JIT + FNV-1a Disk Cache:** Compiles fused YUV420p, NV12, and packed `RGBA8/BGRA8/RGB24 → NV12` kernels from `pal/phx_gpu_kernels.h` once per SM architecture and source hash (`/tmp/phoenix_ptx_sm<M><m>_<hash>.ptx`).
 - **Verified Accuracy:** Matches CPU AVX2 reference within **`MAE_rgb = 0.376 LSB`** and **`MAE_y = 0.061 LSB`** on RTX 3070 Ti (SM 8.6).
 
 ### 2. Zero-Copy Hardware Video Codecs: NVDEC → CUDA NV12 → NVENC (`pal/phx_nvcodec.c` + `src/phx_codec/hw_codec.mojo`)
@@ -29,7 +29,7 @@ The [Stolas worker barrier](ARCHITECTURE.md) covers CPU strip dispatches in `Hos
 
 ### 3. Portable Cross-Vendor Vulkan 1.1+ Compute SPIR-V (`pal/phx_vk.c` + `pal/shaders/*.comp`)
 
-- **Zero Link-Time & Zero-Header Dependency:** Defines the minimal `_Static_assert`-checked Vulkan 1.0/1.1 ABI in `pal/phx_vk.c`, embeds precompiled SPIR-V 1.3 bytecode (`pal/phx_vk_spv.h`, generated from `pal/shaders/*.comp` via `scripts/compile_shaders.py`), and dynamically loads `libvulkan.so.1` / `libvulkan.1.dylib` via `dlopen`.
+- **Zero Link-Time & Zero-Header Dependency:** Defines the minimal `_Static_assert`-checked Vulkan 1.0/1.1 ABI in `pal/phx_vk_abi.h`, embeds precompiled SPIR-V 1.3 bytecode (`pal/phx_vk_spv.h`, generated from `pal/shaders/*.comp` via `scripts/compile_shaders.py`), and dynamically loads `libvulkan.so.1` / `libvulkan.1.dylib` via `dlopen`.
 - **Portable Across NVIDIA, AMD, Intel Arc & Apple MoltenVK:** Uses standard packed `uint32` SSBO access without requiring `VK_KHR_8bit_storage`, executes compute shaders into `DEVICE_LOCAL` VRAM, and performs a single `vkCmdCopyBuffer` DMA transfer to `HOST_CACHED` readback staging.
 - **`GpuPipelineRunner` Auto-Fallback:** Automatically falls back from CUDA to Vulkan Compute on non-NVIDIA GPUs.
 - **Verified Accuracy:** Matches CPU AVX2 reference within **`MAE_y = 0.0604 LSB`** on RTX 3070 Ti (`Vulkan 1.4.357`).

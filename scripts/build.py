@@ -22,6 +22,9 @@ PAL_SOURCES = (
     PAL_DIR / "phx_vk.c",
     PAL_DIR / "phx_vk_fdtd.c",
     PAL_DIR / "phx_codecs.c",
+    PAL_DIR / "phx_codecs_av1.c",
+    PAL_DIR / "phx_codecs_h264.c",
+    PAL_DIR / "phx_codecs_audio.c",
     PAL_DIR / "phx_nvcodec.c",
     PAL_DIR / "phx_audio_io.c",
     PAL_DIR / "phx_audio_backends.c",
@@ -146,7 +149,7 @@ def build_pal() -> Path:
             "-I",
             str(STOLAS_PAL_DIR),
         ]
-        if src.name == "phx_codecs.c":
+        if src.name.startswith("phx_codecs"):
             cmd.extend(codec_cf)
         elif src.name == "phx_nvcodec.c":
             cmd.append("-Wno-unused-const-variable")

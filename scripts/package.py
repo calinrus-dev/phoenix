@@ -31,6 +31,18 @@ PACKAGE_DAG: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("phx_graph", ("phx_audio", "phx_core", "phx_dsp")),
 )
 
+# Each belongs to one PAL source, and the archive already contains what it defines.
+PRIVATE_PAL_HEADERS = frozenset({
+    "phx_audio_aaudio.h",
+    "phx_audio_alsa.h",
+    "phx_audio_coreaudio.h",
+    "phx_audio_wasapi.h",
+    "phx_gpu_kernels.h",
+    "phx_gpu_runtime.h",
+    "phx_vk_abi.h",
+    "phx_vk_runtime.h",
+})
+
 
 def _mojo_env() -> dict[str, str]:
     env = os.environ.copy()
@@ -111,7 +123,8 @@ def build_relocatable_bundle() -> Path:
     shutil.copy2(ROOT / "build" / "phoenix", bin_dir / "phoenix")
     shutil.copy2(ROOT / "build" / "libphoenix_pal.a", lib_dir / "libphoenix_pal.a")
     for hdr in sorted((ROOT / "pal").glob("phx_*.h")):
-        shutil.copy2(hdr, inc_dir / hdr.name)
+        if hdr.name not in PRIVATE_PAL_HEADERS:
+            shutil.copy2(hdr, inc_dir / hdr.name)
     stolas_pal = ROOT / "deps" / "stolas" / "pal"
     for shdr in ("stolas_abi.h", "stolas_os.h", "stolas_jobs.h"):
         shutil.copy2(stolas_pal / shdr, inc_dir / shdr)

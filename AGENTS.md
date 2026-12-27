@@ -10,7 +10,7 @@ Rules for AI coding agents and automated contributors working in `phoenix`:
 2. **Hard Architectural Invariants (Never Violate):**
    - **Clean-Room Dual License (`MIT OR Apache-2.0`):** Never copy LGPL/GPL source code from FFmpeg or link/dlopen `libav*`, `miniaudio`, `FMOD`, `Wwise`, or `JUCE` inside the Phoenix process. Any future legacy codec adapter must run strictly out-of-process over `memfd` + Unix socket IPC.
    - **Freestanding Zero-Heap Audio Core (`phx_audio`):** `src/phx_audio/` must remain 100% freestanding with zero internal dependencies, zero PAL/OS/CUDA linkage, zero heap/CRT allocations (`llvm-nm -u` verified: no `KGEN_CompilerRT_AlignedAlloc`/`malloc`/`free`/`pthread_mutex`), and zero `raises` on real-time paths (caller-supplied 64B-aligned `AudioArena`).
-   - **Single FFI Boundary (`phx_core/pal*.mojo`):** Only `src/phx_core/pal*.mojo` may declare C FFI `external_call` bindings to `deps/stolas/pal/` (shared base OS/jobs/CoW/DLPack PAL) and `pal/` (`phx_audio_*.c`, `phx_gpu.c`, `phx_vk.c`, `phx_vk_fdtd.c`, `phx_codecs.c`, `phx_nvcodec.c`). Upper packages (`phx_io`, `phx_dsp`, `phx_codec`, `phx_graph`, `phx_cli`) must remain pure Mojo with zero direct C FFI or Python interop.
+   - **Single FFI Boundary (`phx_core/pal*.mojo`):** Only `src/phx_core/pal*.mojo` may declare C FFI `external_call` bindings to `deps/stolas/pal/` (shared base OS/jobs/CoW/DLPack PAL) and `pal/` (`phx_audio_*.c`, `phx_gpu.c`, `phx_vk.c`, `phx_vk_fdtd.c`, `phx_codecs*.c`, `phx_nvcodec.c`). Upper packages (`phx_io`, `phx_dsp`, `phx_codec`, `phx_graph`, `phx_cli`) must remain pure Mojo with zero direct C FFI or Python interop.
    - **Strict Unidirectional Package DAG:**
      - `phx_audio`: 0 internal dependencies (zero PAL, zero heap)
      - `phx_core`: 0 internal Mojo dependencies (wraps `deps/stolas` + `pal/`)
@@ -39,6 +39,7 @@ Rules for AI coding agents and automated contributors working in `phoenix`:
    - **Mojo 1.2.0 Idioms & C11 Discipline:**
      - `src/` is Mojo 1.2.0 (`comptime`, `Pointer`, `Span`, `def`, `--Werror`, zero Python).
      - `pal/` is strict C11 (`-std=c11 -Wall -Wextra -Werror` on Linux/macOS, `/W4 /WX` on Windows) tested under ASan/UBSan and TSan.
+     - Handwritten `pal/*.c` and `pal/*.h` files stay within 800 lines (`scripts/check_hygiene.py`). Downstream builds compile `phx_audio_backends.c` by name, so split it into private headers and never into more `.c` files. Add private headers to `PRIVATE_PAL_HEADERS` in `scripts/package.py`.
 
 3. **Documentation Parity (Mandatory on Every Change & PR):**
    - Always update `README.md`, `docs/ARCHITECTURE.md`, `docs/GPU_ARCHITECTURE.md`, `docs/PIPELINE_SPEC.md`, `docs/ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md`, and `bench/RESULTS.md` (when performance changes) in the **same commit or PR** whenever modules, CLI commands, codecs, GPU/audio backends, submodules, or gates change. Never merge a PR with stale documentation.
