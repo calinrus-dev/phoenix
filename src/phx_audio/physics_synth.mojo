@@ -10,6 +10,8 @@ Zero WAV sample banks required:
 
 from std.math import cos, exp, pow, sin, sqrt
 from .arena import (
+    ptr_imm,
+    ptr_mut,
     AUDIO_ALIGN,
     AudioArena,
     PHX_AUD_ERR_INVALID,
@@ -161,7 +163,7 @@ struct WaveguideString(Copyable, Movable, TrivialRegisterPassable):
         self.disp_x1 = 0.0
         self.disp_y1 = 0.0
 
-        var buf = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.buf_addr)
+        var buf = ptr_mut[Float32](self.buf_addr)
         zero_bytes(self.buf_addr, self.buf_cap * 4)
         var period = Int(d)
         var pick_d = Int(d * (pick_pos if (pick_pos > 0.02 and pick_pos < 0.98) else 0.25))
@@ -193,8 +195,8 @@ struct WaveguideString(Copyable, Movable, TrivialRegisterPassable):
         """Renders plucked decay or continuous stick-slip bowed excitation into mono Float32 buffer."""
         if self.buf_addr == 0 or out_addr == 0 or num_frames <= 0:
             return
-        var out = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_addr)
-        var buf = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.buf_addr)
+        var out = ptr_mut[Float32](out_addr)
+        var buf = ptr_mut[Float32](self.buf_addr)
         var mask = self.mask
         var d_int = Int(self.delay_samples - 0.5)
         if d_int < 2:
@@ -309,8 +311,8 @@ struct WaveguideTube(Copyable, Movable, TrivialRegisterPassable):
     ):
         if self.buf_addr == 0 or out_addr == 0 or num_frames <= 0:
             return
-        var out = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_addr)
-        var buf = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.buf_addr)
+        var out = ptr_mut[Float32](out_addr)
+        var buf = ptr_mut[Float32](self.buf_addr)
         var mask = self.mask
         var d_int = Int(self.delay_samples)
         var frac = self.delay_samples - Float64(d_int)
@@ -425,9 +427,9 @@ struct ModalSynthSimd(Copyable, Movable, TrivialRegisterPassable):
 
     def load_material_preset(mut self, material: Int32):
         """Populates physically calibrated eigenfrequency ratios & damping times for the material."""
-        var fp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.base_freq_addr)
-        var tp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.base_tau_addr)
-        var ap = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.base_amp_addr)
+        var fp = ptr_mut[Float32](self.base_freq_addr)
+        var tp = ptr_mut[Float32](self.base_tau_addr)
+        var ap = ptr_mut[Float32](self.base_amp_addr)
 
         for k in range(self.num_modes):
             var kf = Float64(k + 1)
@@ -462,12 +464,12 @@ struct ModalSynthSimd(Copyable, Movable, TrivialRegisterPassable):
         self._rebuild_coeffs(1.0, 0.31)
 
     def _rebuild_coeffs(mut self, pitch_scale: Float64, hit_pos: Float64):
-        var fp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.base_freq_addr)
-        var tp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.base_tau_addr)
-        var ap = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.base_amp_addr)
-        var a1p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.a1_addr)
-        var a2p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.a2_addr)
-        var gp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.gain_addr)
+        var fp = ptr_imm[Float32](self.base_freq_addr)
+        var tp = ptr_imm[Float32](self.base_tau_addr)
+        var ap = ptr_imm[Float32](self.base_amp_addr)
+        var a1p = ptr_mut[Float32](self.a1_addr)
+        var a2p = ptr_mut[Float32](self.a2_addr)
+        var gp = ptr_mut[Float32](self.gain_addr)
 
         var nyq = 0.46 * self.sample_rate
         var norm = 0.22 / sqrt(Float64(self.num_modes))
@@ -521,12 +523,12 @@ struct ModalSynthSimd(Copyable, Movable, TrivialRegisterPassable):
         """Renders all 16..64 physical modes in W=8 SIMD parallel banks (zero heap)."""
         if self.a1_addr == 0 or out_addr == 0 or num_frames <= 0:
             return
-        var out = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_addr)
-        var a1p = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.a1_addr)
-        var a2p = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.a2_addr)
-        var gp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.gain_addr)
-        var y1p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.y1_addr)
-        var y2p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.y2_addr)
+        var out = ptr_mut[Float32](out_addr)
+        var a1p = ptr_imm[Float32](self.a1_addr)
+        var a2p = ptr_imm[Float32](self.a2_addr)
+        var gp = ptr_imm[Float32](self.gain_addr)
+        var y1p = ptr_mut[Float32](self.y1_addr)
+        var y2p = ptr_mut[Float32](self.y2_addr)
         var nb = self.num_banks
 
         for i in range(num_frames):
@@ -537,7 +539,7 @@ struct ModalSynthSimd(Copyable, Movable, TrivialRegisterPassable):
                 exc = self.exc_vel * Float32(sin(PHYS_PI * Float64(idx + 1) / Float64(self.exc_len + 1)))
                 self.exc_rem -= 1
             if ext_exc_addr != 0:
-                exc += Pointer[Float32, ImmAnyOrigin](unsafe_from_address=ext_exc_addr)[unsafe_offset=i]
+                exc += ptr_imm[Float32](ext_exc_addr)[unsafe_offset=i]
 
             var exc_v = SIMD[DType.float32, MODAL_W](exc)
             var sum_v = SIMD[DType.float32, MODAL_W](0.0)

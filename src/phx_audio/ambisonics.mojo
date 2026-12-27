@@ -13,6 +13,8 @@ Features:
 from std.math import cos, exp, sin, sqrt
 from std.utils import StaticTuple
 from .arena import (
+    ptr_imm,
+    ptr_mut,
     AUDIO_ALIGN,
     AUDIO_SIMD_W,
     AudioArena,
@@ -113,11 +115,11 @@ struct FoaBus(Copyable, Movable, TrivialRegisterPassable):
         var gz = Float32(nz * gain)
         var gx = Float32(nx * gain)
 
-        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=mono_addr)
-        var pw = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(0))
-        var py = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(1))
-        var pz = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(2))
-        var px = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(3))
+        var src = ptr_imm[Float32](mono_addr)
+        var pw = ptr_mut[Float32](self.block.channel_addr(0))
+        var py = ptr_mut[Float32](self.block.channel_addr(1))
+        var pz = ptr_mut[Float32](self.block.channel_addr(2))
+        var px = ptr_mut[Float32](self.block.channel_addr(3))
 
         var vw = SIMD[DType.float32, AUDIO_SIMD_W](gw)
         var vy = SIMD[DType.float32, AUDIO_SIMD_W](gy)
@@ -168,9 +170,9 @@ struct FoaBus(Copyable, Movable, TrivialRegisterPassable):
         var r21 = Float32(sy * sp * cr - cy * sr)
         var r22 = Float32(cp * cr)
 
-        var py = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(1))
-        var pz = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(2))
-        var px = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.block.channel_addr(3))
+        var py = ptr_mut[Float32](self.block.channel_addr(1))
+        var pz = ptr_mut[Float32](self.block.channel_addr(2))
+        var px = ptr_mut[Float32](self.block.channel_addr(3))
 
         for i in range(num_frames):
             var x = px[unsafe_offset=i]
@@ -184,7 +186,7 @@ struct FoaBus(Copyable, Movable, TrivialRegisterPassable):
         """Computes total 4-channel Ambisonics energy `sum(W^2 + Y^2 + Z^2 + X^2)`."""
         var e: Float64 = 0.0
         for ch in range(AMBI_CH):
-            var p = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.block.channel_addr(ch))
+            var p = ptr_imm[Float32](self.block.channel_addr(ch))
             for i in range(num_frames):
                 var v = Float64(p[unsafe_offset=i])
                 e += v * v
@@ -243,7 +245,7 @@ struct FoaBinauralDecoder(Copyable, Movable, TrivialRegisterPassable):
 
     @always_inline
     def _read_frac(self, spk: Int, d_samples: Float64) -> Float64:
-        var buf = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.itd_buf_addr)
+        var buf = ptr_imm[Float32](self.itd_buf_addr)
         var base = spk * self.itd_cap
         var di = Int(d_samples)
         var frac = d_samples - Float64(di)
@@ -261,13 +263,13 @@ struct FoaBinauralDecoder(Copyable, Movable, TrivialRegisterPassable):
         """Decodes FOA (ACN/SN3D) to Binaural HRTF (L/R) via 4 virtual speakers + ITD + head-shadow ILD."""
         if self.itd_buf_addr == 0 or num_frames <= 0:
             return
-        var pw = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(0))
-        var py = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(1))
-        var pz = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(2))
-        var px = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(3))
-        var ol = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_l_addr)
-        var orp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_r_addr)
-        var buf = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.itd_buf_addr)
+        var pw = ptr_imm[Float32](foa.block.channel_addr(0))
+        var py = ptr_imm[Float32](foa.block.channel_addr(1))
+        var pz = ptr_imm[Float32](foa.block.channel_addr(2))
+        var px = ptr_imm[Float32](foa.block.channel_addr(3))
+        var ol = ptr_mut[Float32](out_l_addr)
+        var orp = ptr_mut[Float32](out_r_addr)
+        var buf = ptr_mut[Float32](self.itd_buf_addr)
 
         # Woodworth ITD for +/-45 deg virtual speakers: (a/c)*(theta + sin(theta)) ~ 0.38 ms
         var itd_45 = (HEAD_RADIUS_M / SPEED_OF_SOUND) * (0.78539816 + 0.70710678) * self.sample_rate
@@ -322,11 +324,11 @@ struct FoaBinauralDecoder(Copyable, Movable, TrivialRegisterPassable):
         ref foa: FoaBus, out_l_addr: Int, out_r_addr: Int, num_frames: Int
     ):
         """Energy-preserving virtual cardioid stereo fallback (`L = 0.5*(W + Y)`, `R = 0.5*(W - Y)`)."""
-        var pw = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(0))
-        var py = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(1))
-        var px = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=foa.block.channel_addr(3))
-        var ol = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_l_addr)
-        var orp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_r_addr)
+        var pw = ptr_imm[Float32](foa.block.channel_addr(0))
+        var py = ptr_imm[Float32](foa.block.channel_addr(1))
+        var px = ptr_imm[Float32](foa.block.channel_addr(3))
+        var ol = ptr_mut[Float32](out_l_addr)
+        var orp = ptr_mut[Float32](out_r_addr)
         comptime C_W = Float32(0.70710678)
         comptime C_Y = Float32(0.5)
         comptime C_X = Float32(0.20710678)
@@ -441,9 +443,9 @@ struct SpatialAcousticProcessor(Copyable, Movable):
         self.direct_occ.set_distance_occlusion(distance_m, eff_occ, snap=False)
         self.fdn.set_rt60(Float64(probe.rt60_low), Float64(probe.rt60_mid), Float64(probe.rt60_high))
 
-        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=mono_src_addr)
-        var smono = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.scratch_mono_addr)
-        var er_buf = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.er_buf_addr)
+        var src = ptr_imm[Float32](mono_src_addr)
+        var smono = ptr_mut[Float32](self.scratch_mono_addr)
+        var er_buf = ptr_mut[Float32](self.er_buf_addr)
         var sr_ms = Float64(self.sample_rate) * 0.001
 
         # Push raw source into early-reflection delay line and copy to direct-path buffer
@@ -489,15 +491,15 @@ struct SpatialAcousticProcessor(Copyable, Movable):
         # 4. Feed late FDN Reverb driven by AcousticEnvProbe RT60 and mix into output
         var late_g = probe.late_gain
         if late_g > Float32(1e-5):
-            var sl = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.scratch_l_addr)
-            var sr_p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.scratch_r_addr)
+            var sl = ptr_mut[Float32](self.scratch_l_addr)
+            var sr_p = ptr_mut[Float32](self.scratch_r_addr)
             for i in range(num_frames):
                 var s = src[unsafe_offset=i]
                 sl[unsafe_offset=i] = s
                 sr_p[unsafe_offset=i] = s
             self.fdn.process_planar_stereo(self.scratch_l_addr, self.scratch_r_addr, num_frames)
-            var ol = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_l_addr)
-            var orp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_r_addr)
+            var ol = ptr_mut[Float32](out_l_addr)
+            var orp = ptr_mut[Float32](out_r_addr)
             for i in range(num_frames):
                 ol[unsafe_offset=i] = sanitize_f32_scalar(ol[unsafe_offset=i] + sl[unsafe_offset=i] * late_g)
                 orp[unsafe_offset=i] = sanitize_f32_scalar(orp[unsafe_offset=i] + sr_p[unsafe_offset=i] * late_g)
