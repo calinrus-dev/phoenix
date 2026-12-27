@@ -12,6 +12,8 @@ with:
 
 from std.math import exp, sqrt
 from .arena import (
+    ptr_imm,
+    ptr_mut,
     AUDIO_ALIGN,
     AUDIO_SIMD_W,
     AudioArena,
@@ -127,7 +129,7 @@ struct Fdtd2DSolver(Copyable, Movable, TrivialRegisterPassable):
         self.pml_width = pml_width if pml_width >= 0 else 0
         self.step_idx = 0
 
-        var ab = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.absorb_addr)
+        var ab = ptr_mut[Float32](self.absorb_addr)
         var wa = Float32(wall_absorb if (wall_absorb >= 0.0 and wall_absorb <= 1.0) else 0.15)
         ab[unsafe_offset=0] = Float32(0.0)
         for m in range(1, FDTD_MAX_MATERIALS):
@@ -138,7 +140,7 @@ struct Fdtd2DSolver(Copyable, Movable, TrivialRegisterPassable):
 
     def _build_pml_damping(self):
         """Populates quadratic absorbing PML sponge damping around grid perimeter."""
-        var sig = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.sigma_addr)
+        var sig = ptr_mut[Float32](self.sigma_addr)
         var pw = self.pml_width
         var nx = self.nx
         var ny = self.ny
@@ -173,14 +175,14 @@ struct Fdtd2DSolver(Copyable, Movable, TrivialRegisterPassable):
             a = 0.0
         elif a > 1.0:
             a = 1.0
-        var ab = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.absorb_addr)
+        var ab = ptr_mut[Float32](self.absorb_addr)
         ab[unsafe_offset=mat_id] = Float32(a)
 
     def add_wall_rect(self, x0: Int, y0: Int, x1: Int, y1: Int, mat_id: UInt8 = 1):
         """Marks a solid acoustic obstacle/wall rectangle `[x0..x1) x [y0..y1)` on the 2D grid."""
         if self.solid_addr == 0:
             return
-        var solid = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=self.solid_addr)
+        var solid = ptr_mut[UInt8](self.solid_addr)
         var sx0 = x0 if x0 >= 1 else 1
         var sy0 = y0 if y0 >= 1 else 1
         var sx1 = x1 if x1 < self.nx - 1 else self.nx - 1
@@ -212,12 +214,12 @@ struct Fdtd2DSolver(Copyable, Movable, TrivialRegisterPassable):
         """Advances 2D wavefield by 1 sample using W=8 SIMD interior stencil + impedance boundaries."""
         var nx = self.nx
         var ny = self.ny
-        var prev = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.p_prev_addr)
-        var curr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.p_curr_addr)
-        var nxt = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.p_next_addr)
-        var sig = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.sigma_addr)
-        var solid = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=self.solid_addr)
-        var absorb = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.absorb_addr)
+        var prev = ptr_imm[Float32](self.p_prev_addr)
+        var curr = ptr_imm[Float32](self.p_curr_addr)
+        var nxt = ptr_mut[Float32](self.p_next_addr)
+        var sig = ptr_imm[Float32](self.sigma_addr)
+        var solid = ptr_imm[UInt8](self.solid_addr)
+        var absorb = ptr_imm[Float32](self.absorb_addr)
 
         var l2 = self.lambda_sq
         var l2_v = SIMD[DType.float32, AUDIO_SIMD_W](l2)
@@ -332,13 +334,13 @@ struct Fdtd2DSolver(Copyable, Movable, TrivialRegisterPassable):
     def sample_pressure(self, rx: Int, ry: Int) -> Float32:
         if rx < 0 or rx >= self.nx or ry < 0 or ry >= self.ny or self.p_curr_addr == 0:
             return Float32(0.0)
-        var curr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.p_curr_addr)
+        var curr = ptr_imm[Float32](self.p_curr_addr)
         return curr[unsafe_offset=ry * self.nx + rx]
 
     def total_field_energy(self) -> Float64:
         if self.p_curr_addr == 0:
             return 0.0
-        var curr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.p_curr_addr)
+        var curr = ptr_imm[Float32](self.p_curr_addr)
         var n = self.nx * self.ny
         var sum: Float64 = 0.0
         for i in range(n):
@@ -360,7 +362,7 @@ struct Fdtd2DSolver(Copyable, Movable, TrivialRegisterPassable):
         if self.p_curr_addr == 0 or out_ir_addr == 0 or num_steps <= 0:
             return PHX_AUD_ERR_INVALID
         self.reset_fields()
-        var out = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=out_ir_addr)
+        var out = ptr_mut[Float32](out_ir_addr)
         var peak: Float32 = 0.0
         for t in range(num_steps):
             # Bandlimited Gaussian pulse (sigma_t = 2.0 samples, centered at t = 6) avoids grid dispersion

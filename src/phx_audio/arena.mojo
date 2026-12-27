@@ -69,11 +69,35 @@ def sanitize_f64_scalar(x: Float64) -> Float64:
 
 
 @always_inline
+def ptr_imm[T: TrivialRegisterPassable](addr: Int) -> Pointer[T, ImmAnyOrigin]:
+    """Centralized immutable view over caller-owned AudioArena memory."""
+    return Pointer[T, ImmAnyOrigin](unsafe_from_address=addr)
+
+
+@always_inline
+def ptr_mut[T: TrivialRegisterPassable](addr: Int) -> Pointer[T, MutUntrackedOrigin]:
+    """Centralized mutable view over caller-owned AudioArena memory."""
+    return Pointer[T, MutUntrackedOrigin](unsafe_from_address=addr)
+
+
+@always_inline
+def span_imm[T: TrivialRegisterPassable](addr: Int, length: Int) -> Span[T, ImmAnyOrigin]:
+    """Typed immutable Span view over caller-owned AudioArena memory."""
+    return Span[T, ImmAnyOrigin](unsafe_ptr=ptr_imm[T](addr), length=length)
+
+
+@always_inline
+def span_mut[T: TrivialRegisterPassable](addr: Int, length: Int) -> Span[T, MutUntrackedOrigin]:
+    """Typed mutable Span view over caller-owned AudioArena memory."""
+    return Span[T, MutUntrackedOrigin](unsafe_ptr=ptr_mut[T](addr), length=length)
+
+
+@always_inline
 def zero_bytes(addr: Int, nbytes: Int):
     """Zero-initializes a caller memory range using 8-byte / 1-byte stores (zero CRT memset)."""
     if addr == 0 or nbytes <= 0:
         return
-    var p = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=addr)
+    var p = ptr_mut[UInt8](addr)
     var i = 0
     while i + 32 <= nbytes:
         p.unsafe_offset(i).unsafe_store(SIMD[DType.uint8, 32](0))
@@ -211,10 +235,18 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
     def channel_addr(self, ch: Int) -> Int:
         return self.ch_addrs[ch]
 
+    @always_inline
+    def channel_span(self, ch: Int) -> Span[Float32, ImmAnyOrigin]:
+        return span_imm[Float32](self.ch_addrs[ch], self.num_frames)
+
+    @always_inline
+    def channel_span_mut(self, ch: Int) -> Span[Float32, MutUntrackedOrigin]:
+        return span_mut[Float32](self.ch_addrs[ch], self.num_frames)
+
     def clear(self, frames: Int = -1):
         var n = self.num_frames if frames < 0 or frames > self.num_frames else frames
         for ch in range(self.channels):
-            var p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[ch])
+            var p = ptr_mut[Float32](self.ch_addrs[ch])
             var i = 0
             while i + AUDIO_SIMD_W <= n:
                 p.unsafe_offset(i).unsafe_store(SIMD[DType.float32, AUDIO_SIMD_W](0.0))
@@ -229,8 +261,8 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
             n = src.num_frames
         var ch_n = self.channels if self.channels < src.channels else src.channels
         for ch in range(ch_n):
-            var sp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src.ch_addrs[ch])
-            var dp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[ch])
+            var sp = ptr_imm[Float32](src.ch_addrs[ch])
+            var dp = ptr_mut[Float32](self.ch_addrs[ch])
             var i = 0
             while i + AUDIO_SIMD_W <= n:
                 dp.unsafe_offset(i).unsafe_store(sp.unsafe_offset(i).unsafe_load[width=AUDIO_SIMD_W]())
@@ -247,8 +279,8 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         var ch_n = self.channels if self.channels < src.channels else src.channels
         var gv = SIMD[DType.float32, AUDIO_SIMD_W](gain)
         for ch in range(ch_n):
-            var sp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src.ch_addrs[ch])
-            var dp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[ch])
+            var sp = ptr_imm[Float32](src.ch_addrs[ch])
+            var dp = ptr_mut[Float32](self.ch_addrs[ch])
             var i = 0
             while i + AUDIO_SIMD_W <= n:
                 var dst_v = dp.unsafe_offset(i).unsafe_load[width=AUDIO_SIMD_W]()
@@ -263,7 +295,7 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         var n = self.num_frames if frames < 0 or frames > self.num_frames else frames
         var gv = SIMD[DType.float32, AUDIO_SIMD_W](gain)
         for ch in range(self.channels):
-            var dp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[ch])
+            var dp = ptr_mut[Float32](self.ch_addrs[ch])
             var i = 0
             while i + AUDIO_SIMD_W <= n:
                 dp.unsafe_offset(i).unsafe_store(dp.unsafe_offset(i).unsafe_load[width=AUDIO_SIMD_W]() * gv)
@@ -276,7 +308,7 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         """Guarantees 0 NaN, 0 Inf, and 0 denormals across every channel using W=8 SIMD."""
         var n = self.num_frames if frames < 0 or frames > self.num_frames else frames
         for ch in range(self.channels):
-            var dp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[ch])
+            var dp = ptr_mut[Float32](self.ch_addrs[ch])
             var i = 0
             while i + AUDIO_SIMD_W <= n:
                 var v = dp.unsafe_offset(i).unsafe_load[width=AUDIO_SIMD_W]()
@@ -291,17 +323,17 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         if src_interleaved_addr == 0 or n <= 0:
             self.clear(n)
             return
-        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_interleaved_addr)
+        var src = ptr_imm[Float32](src_interleaved_addr)
         var ch_n = self.channels
         if ch_n == 2:
-            var dl = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[0])
-            var dr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[1])
+            var dl = ptr_mut[Float32](self.ch_addrs[0])
+            var dr = ptr_mut[Float32](self.ch_addrs[1])
             for i in range(n):
                 dl[unsafe_offset=i] = src[unsafe_offset=i * 2]
                 dr[unsafe_offset=i] = src[unsafe_offset=i * 2 + 1]
             return
         for ch in range(ch_n):
-            var dp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.ch_addrs[ch])
+            var dp = ptr_mut[Float32](self.ch_addrs[ch])
             for i in range(n):
                 dp[unsafe_offset=i] = src[unsafe_offset=i * ch_n + ch]
 
@@ -309,11 +341,11 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         var n = frames if frames <= self.num_frames else self.num_frames
         if dst_interleaved_addr == 0 or n <= 0:
             return
-        var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_interleaved_addr)
+        var dst = ptr_mut[Float32](dst_interleaved_addr)
         var ch_n = self.channels
         if ch_n == 2:
-            var sl = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.ch_addrs[0])
-            var sr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.ch_addrs[1])
+            var sl = ptr_imm[Float32](self.ch_addrs[0])
+            var sr = ptr_imm[Float32](self.ch_addrs[1])
             for i in range(n):
                 dst[unsafe_offset=i * 2] = sl[unsafe_offset=i]
                 dst[unsafe_offset=i * 2 + 1] = sr[unsafe_offset=i]
@@ -321,5 +353,5 @@ struct AudioBlock(Copyable, Movable, TrivialRegisterPassable):
         for i in range(n):
             var base = i * ch_n
             for ch in range(ch_n):
-                var sp = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.ch_addrs[ch])
+                var sp = ptr_imm[Float32](self.ch_addrs[ch])
                 dst[unsafe_offset=base + ch] = sp[unsafe_offset=i]

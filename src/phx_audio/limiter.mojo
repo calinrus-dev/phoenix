@@ -3,6 +3,8 @@
 from std.math import exp, log10, pow, sin, sqrt
 from std.utils import StaticTuple
 from .arena import (
+    ptr_imm,
+    ptr_mut,
     AUDIO_ALIGN,
     AudioArena,
     AudioBlock,
@@ -75,7 +77,7 @@ def measure_true_peak_dbtp(src_addr: Int, num_frames: Int, channels: Int) -> Flo
 
     var bank = _build_4x_polyphase_bank_inline()
     var hist = StaticTuple[Float32, TP_MAX_CH * TP_PHASE_TAPS](fill=Float32(0.0))
-    var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_addr)
+    var src = ptr_imm[Float32](src_addr)
     var max_abs: Float32 = 0.0
     var pad = TP_PHASE_TAPS // 2
 
@@ -182,7 +184,7 @@ struct TruePeakLimiter(Copyable, Movable, TrivialRegisterPassable):
             return PHX_AUD_ERR_OOM
 
         var bank = _build_4x_polyphase_bank_inline()
-        var bptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=b_addr)
+        var bptr = ptr_mut[Float32](b_addr)
         for i in range(TP_OS_FACTOR * TP_PHASE_TAPS):
             bptr[unsafe_offset=i] = bank[i]
 
@@ -223,13 +225,13 @@ struct TruePeakLimiter(Copyable, Movable, TrivialRegisterPassable):
         self.write_idx = 0
         if not self.is_initialized():
             return
-        var hptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.os_hist_addr)
+        var hptr = ptr_mut[Float32](self.os_hist_addr)
         for i in range(self.channels * TP_PHASE_TAPS):
             hptr[unsafe_offset=i] = Float32(0.0)
-        var aptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.delay_audio_addr)
+        var aptr = ptr_mut[Float32](self.delay_audio_addr)
         for i in range(self.delay_frames * self.channels):
             aptr[unsafe_offset=i] = Float32(0.0)
-        var tptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.delay_tp_addr)
+        var tptr = ptr_mut[Float32](self.delay_tp_addr)
         for i in range(self.delay_frames):
             tptr[unsafe_offset=i] = Float32(0.0)
 
@@ -241,10 +243,10 @@ struct TruePeakLimiter(Copyable, Movable, TrivialRegisterPassable):
     ) -> Float64:
         var ch = self.channels
         var dlen = self.delay_frames
-        var bptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.bank_addr)
-        var hptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.os_hist_addr)
-        var aptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.delay_audio_addr)
-        var tptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=self.delay_tp_addr)
+        var bptr = ptr_imm[Float32](self.bank_addr)
+        var hptr = ptr_mut[Float32](self.os_hist_addr)
+        var aptr = ptr_mut[Float32](self.delay_audio_addr)
+        var tptr = ptr_mut[Float32](self.delay_tp_addr)
         var ceil_f = self.safe_ceiling_lin
         var w = self.write_idx
         var frame_tp: Float32 = 0.0
@@ -334,8 +336,8 @@ struct TruePeakLimiter(Copyable, Movable, TrivialRegisterPassable):
         """Processes interleaved Float32 audio in-place or out-of-place; returns min gain applied."""
         if not self.is_initialized() or num_frames <= 0 or src_addr == 0 or dst_addr == 0:
             return 1.0
-        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=src_addr)
-        var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=dst_addr)
+        var src = ptr_imm[Float32](src_addr)
+        var dst = ptr_mut[Float32](dst_addr)
         var ch = self.channels
         var min_gain: Float64 = 1.0
         self.last_true_peak_lin = 0.0
@@ -365,12 +367,12 @@ struct TruePeakLimiter(Copyable, Movable, TrivialRegisterPassable):
 
         for i in range(n):
             for c in range(ch):
-                var p = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=block.ch_addrs[c])
+                var p = ptr_imm[Float32](block.ch_addrs[c])
                 in_s[c] = p[unsafe_offset=i]
             var g = self._step_frame(in_s, out_s)
             if g < min_gain:
                 min_gain = g
             for c in range(ch):
-                var p = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=block.ch_addrs[c])
+                var p = ptr_mut[Float32](block.ch_addrs[c])
                 p[unsafe_offset=i] = out_s[c]
         return min_gain
