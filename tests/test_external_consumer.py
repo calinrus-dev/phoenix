@@ -129,14 +129,14 @@ def main() raises:
 ZERO_HEAP_RT_OBJ_MOJO = """
 from phx_audio import (
     AcousticEnvProbe, AdaaSaturator, AudioArena, AudioClipDesc, AudioCmd, AudioEngine,
-    AudioEvent, AudioGraph, BiquadCoeffs, CMD_VOICE_PLAY_CLIP, ConstantPowerPanner,
-    CytomicSvf, DistanceOcclusionFilter, EDGE_AUDIO, EventBlockBuffer, FdnReverb,
+    AudioEvent, AudioGraph, BUS_MUSIC, BiquadCoeffs, CMD_VOICE_PLAY_CLIP, ClipMixer,
+    ConstantPowerPanner, CytomicSvf, DistanceOcclusionFilter, EDGE_AUDIO, EventBlockBuffer, FdnReverb,
     Fdtd2DSolver, FoaBinauralDecoder, FoaBus, FusedAudioPlan, MAT_METAL, ModalSynthSimd,
     MusicalClock, NODE_INPUT, NODE_MIX_SUM, NODE_OUTPUT, PartitionedConvolver,
     PolySynthSimd8, PolyphaseResampler, Radix2Fft, SpatialAcousticProcessor,
     StereoChorusFlanger, TruePeakLimiter, VcaDynamics, WaveguideString, WaveguideTube,
     decode_wav_memory_to_f32, encode_wav_f32_to_memory, execute_fused_audio_f32,
-    fdtd_min_stable_dx, measure_true_peak_dbtp,
+    fdtd_min_stable_dx, measure_true_peak_dbtp, span_imm,
 )
 
 @export("phx_freestanding_rt_step")
@@ -166,6 +166,14 @@ def phx_freestanding_rt_step(arena_addr: Int, arena_cap: Int, in_addr: Int, out_
     _ = measure_true_peak_dbtp(out_addr, 64, 2)
     _ = encode_wav_f32_to_memory(out_addr, 16, 2, 48000, 16, in_addr, 256)
     _ = decode_wav_memory_to_f32(in_addr, 256, out_addr, 64)
+    var clips = ClipMixer()
+    _ = clips.init_in_arena(arena, 48000)
+    var clip = clips.load_wav(arena, span_imm[UInt8](in_addr, 256))
+    var clip_voice = clips.play_clip(clip, 0.8, 0.2, BUS_MUSIC, True)
+    _ = clips.set_bus_gain(BUS_MUSIC, 0.5)
+    _ = clips.mix_block(out_addr, 64)
+    _ = clips.stop_voice(clip_voice)
+    _ = clips.mix_block_planar(in_addr, out_addr, 64)
     # Phase B
     var clk = MusicalClock(48000, 120.0)
     clk.playing = True

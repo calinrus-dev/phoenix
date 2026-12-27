@@ -25,13 +25,13 @@ STANDALONE_PACKAGES: dict[str, tuple[str, ...]] = {
 
 NO_PAL_PACKAGES: frozenset[str] = frozenset({"phx_audio"})
 
-SMOKE_TESTS: dict[str, str] = {
-    "phx_audio": "tests/test_audio.mojo",
-    "phx_core": "tests/test_core.mojo",
-    "phx_io": "tests/test_io.mojo",
-    "phx_dsp": "tests/test_dsp.mojo",
-    "phx_codec": "tests/test_codec.mojo",
-    "phx_graph": "tests/test_graph.mojo",
+SMOKE_TESTS: dict[str, tuple[str, ...]] = {
+    "phx_audio": ("tests/test_audio.mojo", "tests/test_audio_clips.mojo"),
+    "phx_core": ("tests/test_core.mojo",),
+    "phx_io": ("tests/test_io.mojo",),
+    "phx_dsp": ("tests/test_dsp.mojo",),
+    "phx_codec": ("tests/test_codec.mojo",),
+    "phx_graph": ("tests/test_graph.mojo",),
 }
 
 
@@ -45,34 +45,36 @@ def main() -> int:
 
     link_args = mojo_linker_args()
     for pkg, allowed in STANDALONE_PACKAGES.items():
-        test_file = ROOT / SMOKE_TESTS[pkg]
-        if not test_file.exists():
-            print(f"ERROR: missing standalone test {test_file}", file=sys.stderr)
-            return 1
+        test_files = [ROOT / rel for rel in SMOKE_TESTS[pkg]]
+        for test_file in test_files:
+            if not test_file.exists():
+                print(f"ERROR: missing standalone test {test_file}", file=sys.stderr)
+                return 1
         with tempfile.TemporaryDirectory(prefix=f"phx_iso_{pkg}_") as tmp:
             iso_src = Path(tmp) / "src"
             iso_src.mkdir()
             for dep in allowed:
                 shutil.copytree(ROOT / "src" / dep, iso_src / dep)
-            out_bin = Path(tmp) / f"test_{pkg}"
             pkg_link_args = [] if pkg in NO_PAL_PACKAGES else link_args
-            cmd = [
-                mojo,
-                "build",
-                "-O2",
-                "--Werror",
-                "-I",
-                str(iso_src),
-                str(test_file),
-                "-o",
-                str(out_bin),
-                *pkg_link_args,
-            ]
             env = os.environ.copy()
             if Path("/usr/bin/ld").exists():
                 env["PATH"] = "/usr/bin:" + env.get("PATH", "")
-            subprocess.run(cmd, cwd=ROOT, env=env, check=True)
-            subprocess.run([str(out_bin)], cwd=ROOT, check=True)
+            for test_file in test_files:
+                out_bin = Path(tmp) / test_file.stem
+                cmd = [
+                    mojo,
+                    "build",
+                    "-O2",
+                    "--Werror",
+                    "-I",
+                    str(iso_src),
+                    str(test_file),
+                    "-o",
+                    str(out_bin),
+                    *pkg_link_args,
+                ]
+                subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+                subprocess.run([str(out_bin)], cwd=ROOT, check=True)
             mode = "freestanding/zero-PAL" if pkg in NO_PAL_PACKAGES else "PAL-linked"
             print(f"PASS standalone | {pkg} ({mode}; allowed deps: {', '.join(allowed)})", flush=True)
 

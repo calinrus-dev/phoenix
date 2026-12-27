@@ -3,6 +3,7 @@
 from std.math import sin, sqrt
 from std.utils import StaticTuple
 from .arena import (
+    ptr_imm,
     AUDIO_ALIGN,
     AudioArena,
     PHX_AUD_ERR_CAPACITY,
@@ -194,9 +195,10 @@ struct PolyphaseResampler(Copyable, Movable, TrivialRegisterPassable):
         self.ring_pos = (wp + 1) & (RESAMP_TAPS - 1)
 
     @always_inline
-    def _emit_output_frame(
-        self, dst: Pointer[Float32, MutUntrackedOrigin], out_off: Int, frac: Float64
+    def _phase_taps(
+        self, frac: Float64, mut c0: SIMD[DType.float32, 8], mut c1: SIMD[DType.float32, 8]
     ):
+        """Blends the two filter phases around `frac` into the first and last 8 taps."""
         var scaled = frac * Float64(RESAMP_PHASES)
         var pi = Int(scaled)
         if pi >= RESAMP_PHASES:
@@ -206,11 +208,45 @@ struct PolyphaseResampler(Copyable, Movable, TrivialRegisterPassable):
         var alpha = Float32(scaled - Float64(pi))
         var a_vec = SIMD[DType.float32, 8](alpha)
 
-        var tptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.table_addr)
-        var dptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.diff_addr)
+        var tptr = ptr_imm[Float32](self.table_addr)
+        var dptr = ptr_imm[Float32](self.diff_addr)
         var t_off = pi * RESAMP_TAPS
-        var c0 = tptr.unsafe_offset(t_off).unsafe_load[width=8]() + a_vec * dptr.unsafe_offset(t_off).unsafe_load[width=8]()
-        var c1 = tptr.unsafe_offset(t_off + 8).unsafe_load[width=8]() + a_vec * dptr.unsafe_offset(t_off + 8).unsafe_load[width=8]()
+        c0 = tptr.unsafe_offset(t_off).unsafe_load[width=8]() + a_vec * dptr.unsafe_offset(t_off).unsafe_load[width=8]()
+        c1 = tptr.unsafe_offset(t_off + 8).unsafe_load[width=8]() + a_vec * dptr.unsafe_offset(t_off + 8).unsafe_load[width=8]()
+
+    @always_inline
+    def filter_window(
+        self, window_addr: Int, channels: Int, frac: Float64
+    ) -> SIMD[DType.float32, 2]:
+        """Interpolates `RESAMP_TAPS` consecutive mono or stereo frames that are already in memory.
+
+        The result lies `frac` of a frame after frame `RESAMP_HALF - 1` of the window. It keeps no
+        history and adds no latency, so any number of readers can share one filter bank.
+        """
+        var c0 = SIMD[DType.float32, 8](0.0)
+        var c1 = SIMD[DType.float32, 8](0.0)
+        self._phase_taps(frac, c0, c1)
+
+        var x = ptr_imm[Float32](window_addr)
+        if channels == 1:
+            var x0 = x.unsafe_offset(0).unsafe_load[width=8]()
+            var x1 = x.unsafe_offset(8).unsafe_load[width=8]()
+            var mono = (x0 * c0 + x1 * c1).reduce_add()
+            return SIMD[DType.float32, 2](mono, mono)
+
+        var acc = SIMD[DType.float32, 2](0.0)
+        for k in range(8):
+            acc += x.unsafe_offset(2 * k).unsafe_load[width=2]() * c0[k]
+            acc += x.unsafe_offset(2 * k + 16).unsafe_load[width=2]() * c1[k]
+        return acc
+
+    @always_inline
+    def _emit_output_frame(
+        self, dst: Pointer[Float32, MutUntrackedOrigin], out_off: Int, frac: Float64
+    ):
+        var c0 = SIMD[DType.float32, 8](0.0)
+        var c1 = SIMD[DType.float32, 8](0.0)
+        self._phase_taps(frac, c0, c1)
 
         var hptr = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=self.history_addr)
         var rp = self.ring_pos

@@ -26,6 +26,7 @@ Rules for AI coding agents and automated contributors working in `phoenix`:
      - `phx_graph` must reject implicit color-space conversions and implicit `MemoryDomain` transfers (`HostLinear` <-> `DeviceGPU`).
      - `DLPack` exports are strictly per-plane (`DLManagedTensorVersioned`) with exact strides and refcount release; never emit bogus single-tensor views of chroma-subsampled planar YUV.
      - Audio C ABI (`pal/phx_audio_abi.h`) preserves `<= 4` scalar integer/pointer arguments, `<stdint.h>` fixed-width types, hardware FTZ+DAZ on RT callbacks, and 64B cache-line separated wait-free SPSC rings (`PhxAudioSpscView`).
+     - `ClipMixer` never steals a voice or drops a clip silently. A refused load or play returns `PHX_AUD_ERR_*`, and running out of room also increments `dropped_clips` or `dropped_voices` (`tests/test_audio_clips.mojo`).
      - A lost audio device never spins the real-time thread. Backends report it once, and it is reopened at most every 100 ms with the same sample rate and channel count (`tests/test_audio_recovery.c`).
    - **Numerical & Spatial Accuracy:**
      - Fixed-point `Int16` SIMD YUV<->RGB must never overflow across `[0, 255]^3` (verified against `Float64` reference with `MAE <= 1 LSB`).
@@ -45,4 +46,4 @@ Rules for AI coding agents and automated contributors working in `phoenix`:
    - Always update `README.md`, `docs/ARCHITECTURE.md`, `docs/GPU_ARCHITECTURE.md`, `docs/PIPELINE_SPEC.md`, `docs/ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md`, and `bench/RESULTS.md` (when performance changes) in the **same commit or PR** whenever modules, CLI commands, codecs, GPU/audio backends, submodules, or gates change. Never merge a PR with stale documentation.
 
 4. **Verification Gates:**
-   Run `pixi run test` (all 13 gates: hygiene, C11 ASan/UBSan + TSan PAL, `6/6` standalone isolation builds, unit + 10k fuzz, 198 container fuzz, 18 FFmpeg interop cases, and out-of-tree zero-PAL/zero-heap `llvm-nm -u` consumer) and `pixi run dist` for packaging/ABI changes before declaring completion. All benchmark claims must match verified outputs (`MAE` / `PSNR`) under both single-thread and multi-thread runs.
+   Run `pixi run test` (all 14 gates: hygiene, C11 ASan/UBSan + TSan PAL, `6/6` standalone isolation builds, unit + 10k fuzz, 198 container fuzz, 18 FFmpeg interop cases, and out-of-tree zero-PAL/zero-heap `llvm-nm -u` consumer) and `pixi run dist` for packaging/ABI changes before declaring completion. All benchmark claims must match verified outputs (`MAE` / `PSNR`) under both single-thread and multi-thread runs.
