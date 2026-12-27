@@ -40,6 +40,7 @@
   - CPU SIMD 2D **`Fdtd2DSolver`**, cross-vendor **Vulkan 1.1+ Compute SPIR-V 2D/3D FDTD** (`pal/shaders/fdtd_wave.comp` + `pal/phx_vk_fdtd.c`, verified `< 1e-4` CPU vs Vulkan 2D parity & live 3D Vulkan bake), and **`phoenix acoustic-bake`** CLI -> Float32 WAV IR.
 - [x] Verify [changing CPU strip thread limits](../tests/test_dispatch.c) under ThreadSanitizer and against the packaged C11 library.
 - [x] Reopen a lost output device on ALSA, PipeWire, WASAPI, CoreAudio and AAudio, with [scripted ALSA and PipeWire failures](../tests/test_audio_recovery.c) under both sanitizer builds.
+- [x] Split the four PAL sources above 800 lines and enforce that limit on handwritten `pal/` files in the [hygiene gate](../scripts/check_hygiene.py).
 - [x] **Base PAL Consolidation (`deps/stolas`):** Migrated base OS, aligned memory, refcounted CoW buffers, DLPack v1.0, work-stealing job pool, async stage threads, bounded MPMC queues, file/pipe I/O, and signal handling to the shared [`deps/stolas`](https://github.com/calinrus-dev/stolas) Git submodule via thin `pal/phx_pal.h` adapter.
 - [x] **Consumable distribution (`pixi run build-packages` & `pixi run dist`):** standalone `.mojoc` packages (`dist/packages/*.mojoc`), compiler-independent source tarball (`phoenix-libs-src-*.tar.gz`), relocatable CLI + C ABI bundle (`phoenix-pal.pc` + `phoenix-audio.pc` + `SHA256SUMS`), and out-of-tree zero-PAL/zero-heap consumer test (`tests/test_external_consumer.py`).
 - [x] **Streaming raw capture (`phoenix record`), linear mipmaps (`phoenix mipgen`), zero-copy RTX `NVDEC → CUDA → NVENC` (2.01x vs FFmpeg), portable Vulkan Compute SPIR-V video filters (`MAE_y = 0.0604 LSB`), Matroska/WebM (`EBML`), and 24-bit `libFLAC`.**
@@ -47,7 +48,7 @@
 ## v0.5 — Cross-Vendor Hardware Video, Texture Compression & 2030 Standards (Next)
 
 - [ ] **Vulkan Video (`VK_KHR_video_decode_queue` / `VK_KHR_video_encode_queue`):** Cross-vendor zero-copy hardware video decode/encode on AMD, Intel Arc, and NVIDIA
-- [ ] **Optional `stolas_vk_alloc.c` TLSF VRAM sub-allocator** integration inside `pal/phx_vk.c`
+- [ ] **Optional `stolas_vk_alloc.c` TLSF VRAM sub-allocator** integration inside `pal/phx_vk_runtime.h`
 - [ ] **Async compressed Opus/FLAC streaming** in `pal/phx_audio_stream.c` (expanding beyond WAV PCM16/F32) and native PipeWire MIDI event forwarding into `AudioEvent` rings
 - [ ] **Persistent CPU `ResamplePlan1D` cache & multi-stage worker tuning:** Cache 1D Lanczos3 tables across frames in `execute_fused_yuv420_pipeline` to close the short-clip software AV1 transcode gap (`Bench 7`)
 - [ ] **KTX2 & BSD BC7/ASTC GPU texture output** in `phoenix mipgen` + Vulkan Compute mipmap generation
