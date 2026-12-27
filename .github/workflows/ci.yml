@@ -43,7 +43,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libdav1d-dev libsvtav1enc-dev libopus-dev libflac-dev ffmpeg
           sudo apt-get install -y --no-install-recommends libopenh264-dev || true
-      - name: Run full 13-gate verification suite (including freestanding phx_audio & external consumer)
+      - name: Run full 14-gate verification suite (including freestanding phx_audio & external consumer)
         run: pixi run test
       - name: Build native phoenix CLI binary
         run: pixi run build

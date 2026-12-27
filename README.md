@@ -33,7 +33,7 @@ The first case copies compressed packets. The second includes decoding, filterin
 ## Code map
 
 - [Container I/O](src/phx_io/) reads and writes media files. Start with the [MP4 writer](src/phx_io/mp4_mux.mojo).
-- [Audio](src/phx_audio/) uses caller-provided memory. The [C interface](pal/phx_audio_abi.h) exposes device streams, callbacks and ring buffers. A stream reopens its output device after losing it.
+- [Audio](src/phx_audio/) uses caller-provided memory. The [clip mixer](src/phx_audio/clips.mojo) plays WAV clips on Master, Music and SFX buses. The [C interface](pal/phx_audio_abi.h) exposes device streams, callbacks and ring buffers. A stream reopens its output device after losing it.
 - [Signal processing](src/phx_dsp/) implements the filters. [Graph validation](src/phx_graph/) checks formats and memory domains.
 - [Platform code](pal/) connects audio devices, codecs and accelerators to the engine. Device support depends on the build and host.
 
@@ -75,7 +75,7 @@ phoenix bench --gpu -n 60
 
 | Package | Path | Internal Dependencies | Linkage | Provides |
 | :--- | :--- | :--- | :---: | :--- |
-| **`phx_audio`** | [`src/phx_audio/`](src/phx_audio/) | **None** | **Zero PAL / Zero Heap** | `AudioArena`, `AudioBlock`, 64B SPSC rings, 64–256v `VoicePool`, multibus `AudioEngine`, `BiquadCoeffs`, BS.1770-4 LUFS, `PolyphaseResampler`, 4x `TruePeakLimiter`, `MusicalClock` + 32B `AudioEvent`, PDC `AudioGraph` + sidechain, `CytomicSvf`, `VcaDynamics`, `AdaaSaturator`, fractional delay/chorus, `PolySynthSimd8`, SIMD `Radix2Fft`, 0-latency `PartitionedConvolver`, 8/16-line `FdnReverb`, `WaveguideString`/`Tube`, `ModalSynthSimd`, FOA Ambisonics + Binaural HRTF + 64B `AcousticEnvProbe`, CPU SIMD 2D `Fdtd2DSolver`, WAV memory codec. |
+| **`phx_audio`** | [`src/phx_audio/`](src/phx_audio/) | **None** | **Zero PAL / Zero Heap** | `AudioArena`, `AudioBlock`, 64B SPSC rings, 64–256v `VoicePool`, multibus `AudioEngine`, `ClipMixer` for recorded clips, `BiquadCoeffs`, BS.1770-4 LUFS, `PolyphaseResampler`, 4x `TruePeakLimiter`, `MusicalClock` + 32B `AudioEvent`, PDC `AudioGraph` + sidechain, `CytomicSvf`, `VcaDynamics`, `AdaaSaturator`, fractional delay/chorus, `PolySynthSimd8`, SIMD `Radix2Fft`, 0-latency `PartitionedConvolver`, 8/16-line `FdnReverb`, `WaveguideString`/`Tube`, `ModalSynthSimd`, FOA Ambisonics + Binaural HRTF + 64B `AcousticEnvProbe`, CPU SIMD 2D `Fdtd2DSolver`, WAV memory codec. |
 | `phx_core` | [`src/phx_core/`](src/phx_core/) | — *(wraps `deps/stolas` + `pal/`)* | `libphoenix_pal.a` | `Rational64` (`Int128`), 6-field `VideoFormat`, `AudioFormat`, CoW `BufferRef`, `GpuBufferRef`, `VideoFrame`/`AudioFrame`, per-plane `kDLCPU`/`kDLCUDA` DLPack v1.0, `SideData`, MoQ `Packet`, audio device & Vulkan FDTD bindings. |
 | `phx_io` | [`src/phx_io/`](src/phx_io/) | `phx_audio`, `phx_core` | `libphoenix_pal.a` | `BitReader`/`BitWriter`, `Y4M`, `WAV`, `IVF`, `ISOBMFF/MP4` + CMAF, `Matroska/WebM (EBML)`, `AV1/AV2 OBU` & `av1C`, pure-Mojo `PNG` (RFC 1950/1951 Inflate) & `.phxmip`. |
 | `phx_dsp` | [`src/phx_dsp/`](src/phx_dsp/) | `phx_audio`, `phx_core` | `libphoenix_pal.a` | `Int16`/F32 SIMD YUV↔RGB, AVX2 Chebyshev gamma, transposed 8-wide AVX2 Bilinear/Lanczos3, raw `RGBA/BGRA/RGB24/NV12` ingest, linear `mipgen`, CUDA/NVRTC + Vulkan Compute SPIR-V pipelines. |

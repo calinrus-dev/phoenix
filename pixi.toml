@@ -14,6 +14,7 @@ test-hygiene = "python3 scripts/check_hygiene.py"
 test-pal = "python3 scripts/build.py --test-pal"
 test-standalone = "python3 scripts/check_standalone.py"
 test-audio = "python3 scripts/run_tests.py --suite audio"
+test-clips = "python3 scripts/run_tests.py --suite clips"
 test-core = "python3 scripts/run_tests.py --suite core"
 test-io = "python3 scripts/run_tests.py --suite io"
 test-dsp = "python3 scripts/run_tests.py --suite dsp"
@@ -23,7 +24,7 @@ test-cli = "python3 scripts/run_tests.py --suite cli"
 test-fuzz = "python3 scripts/run_tests.py --suite fuzz"
 test-interop = "python3 scripts/run_tests.py --suite interop"
 test-external = "python3 scripts/run_tests.py --suite external"
-test = { depends-on = ["test-hygiene", "test-pal", "test-standalone", "test-audio", "test-core", "test-io", "test-dsp", "test-codec", "test-graph", "test-cli", "test-fuzz", "test-interop", "test-external"] }
+test = { depends-on = ["test-hygiene", "test-pal", "test-standalone", "test-audio", "test-clips", "test-core", "test-io", "test-dsp", "test-codec", "test-graph", "test-cli", "test-fuzz", "test-interop", "test-external"] }
 bench = { cmd = "python3 bench/run_bench.py", depends-on = ["build"] }
 
 [dependencies]

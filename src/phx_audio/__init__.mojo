@@ -30,6 +30,7 @@ from .arena import (
     sanitize_f32_scalar,
     sanitize_f32_simd,
     sanitize_f64_scalar,
+    span_imm,
     zero_bytes,
 )
 from .biquad import (
@@ -40,6 +41,16 @@ from .biquad import (
     MAX_BIQUADS,
     RealtimeLoudnessMeter,
     execute_fused_audio_f32,
+)
+from .clips import (
+    BUS_MASTER,
+    BUS_MUSIC,
+    BUS_SFX,
+    ClipBank,
+    ClipId,
+    ClipMixer,
+    VoiceHandle,
+    db_to_linear,
 )
 from .clock import (
     AudioEvent,

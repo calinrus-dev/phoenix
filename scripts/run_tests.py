@@ -19,6 +19,7 @@ PAL_LIB = ROOT / "build" / "libphoenix_pal.a"
 
 SUITES: dict[str, str] = {
     "audio": "tests/test_audio.mojo",
+    "clips": "tests/test_audio_clips.mojo",
     "core": "tests/test_core.mojo",
     "io": "tests/test_io.mojo",
     "dsp": "tests/test_dsp.mojo",
@@ -30,7 +31,7 @@ SUITES: dict[str, str] = {
     "external": "tests/test_external_consumer.py",
 }
 
-NO_PAL_SUITES: frozenset[str] = frozenset({"audio"})
+NO_PAL_SUITES: frozenset[str] = frozenset({"audio", "clips"})
 
 
 def run_mojo_suite(name: str, rel_path: str) -> None:
